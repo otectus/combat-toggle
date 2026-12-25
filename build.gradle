@@ -4,14 +4,27 @@ plugins {
     id 'maven-publish'
 }
 
-version = '1.2.0'
+version = '2.1.0'
 group = 'com.runecraft.combattoggle'
 
 base {
-    archivesName = 'combattoggle'
+    archivesName = 'combattoggle-forge-1.19.2'
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+// Sources are UTF-8 and contain literal BMP glyphs (the default ⚔ / ☕ nameplate prefixes). Without
+// this, javac uses the platform charset -- cp1252 on a typical Windows box -- and those defaults
+// compile to mojibake that then lands in every operator's config file and on every nameplate.
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+}
+tasks.withType(Test).configureEach {
+    systemProperty 'file.encoding', 'UTF-8'
+}
 
 repositories {
     mavenCentral()
@@ -23,6 +36,7 @@ repositories {
 
 minecraft {
     mappings channel: 'official', version: '1.19.2'
+    copyIdeResources = true
 
     runs {
         client {
@@ -48,24 +62,78 @@ minecraft {
                 }
             }
         }
+
+        // Runs the @GameTest methods in CombatToggleGameTests against a headless world and exits with
+        // a non-zero status if any fail: ./gradlew runGameTestServer
+        gameTestServer {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.level', 'info'
+            property 'forge.enabledGameTestNamespaces', 'combattoggle'
+
+            mods {
+                combattoggle {
+                    source sourceSets.main
+                }
+            }
+        }
     }
 }
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.19.2-43.3.0'
+
+    // Plain JUnit for the pure-logic core. ServerRules decouples the gameplay math from the config
+    // spec, so cooldown/tag/NBT behaviour is testable with no Minecraft bootstrap.
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
 }
 
 tasks.named('jar', Jar).configure {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
     manifest {
         attributes([
             'Specification-Title': 'combattoggle',
             'Specification-Version': '1',
             'Implementation-Title': project.name,
             'Implementation-Version': project.jar.archiveVersion,
-            'Implementation-Vendor': 'Runecraft',
-            'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+            'Implementation-Vendor': 'Runecraft'
         ])
     }
+}
+
+tasks.register('verifyServerSafety') {
+    group = 'verification'
+    description = 'Ensures non-client Java sources never import net.minecraft.client or net.minecraftforge.client.'
+    doLast {
+        def srcDir = file('src/main/java')
+        def violations = []
+        srcDir.eachFileRecurse { f ->
+            if (!f.name.endsWith('.java')) return
+            def rel = srcDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            if (rel.contains('/client/')) return
+            f.readLines('UTF-8').eachWithIndex { line, idx ->
+                if (line =~ /^\s*import\s+net\.(minecraft|minecraftforge)\.client\./) {
+                    violations << "${rel}:${idx + 1}: ${line.trim()}"
+                }
+            }
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException("Client-only import in server/common code:\n" + violations.join('\n'))
+        }
+    }
+}
+
+tasks.named('check').configure {
+    dependsOn 'verifyServerSafety'
 }
 
 publishing {

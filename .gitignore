@@ -1,7 +1,8 @@
 # Gradle
 build/
 .gradle/
-gradle/wrapper/gradle-wrapper.jar
+# NOTE: gradle/wrapper/gradle-wrapper.jar must stay committed. Ignoring it breaks ./gradlew for
+# everyone who clones, including the GitHub Actions build, which has no other way to bootstrap.
 
 # IDE
 .vscode/
@@ -15,6 +16,12 @@ out/
 
 # Runtime
 run/
+runs/
+logs/
+crash-reports/
+
+# Local publish target
+mcmodsrepo/
 
 # Tool artifacts
 .blackbox/

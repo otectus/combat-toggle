@@ -1,0 +1,17 @@
+# Normalize line endings for text files in the repository.
+* text=auto eol=lf
+
+# Gradle wrapper: the POSIX script must stay LF, the Windows script must stay CRLF,
+# and the bootstrap JAR must never be touched by EOL or diff filters.
+/gradlew            text eol=lf
+/gradlew.bat        text eol=crlf
+/gradle/wrapper/gradle-wrapper.jar binary
+
+# Windows-native tooling
+*.bat               text eol=crlf
+*.cmd               text eol=crlf
+
+# Binary assets
+*.png               binary
+*.jar               binary
+*.zip               binary

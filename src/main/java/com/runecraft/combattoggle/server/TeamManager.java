@@ -1,91 +1,205 @@
 package com.runecraft.combattoggle.server;
 
 import com.runecraft.combattoggle.CombatToggle;
-import com.runecraft.combattoggle.common.CTConfig;
+import com.runecraft.combattoggle.common.ServerRules;
+import com.runecraft.combattoggle.common.TeamConflictPolicy;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
+import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.config.ModConfigEvent;
+import net.minecraftforge.server.ServerLifecycleHooks;
+
+import java.util.HashSet;
+import java.util.Set;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Scoreboard-team management for nameplate visuals (RED for Combat, BLUE for Peace, plus optional
- * emoji prefixes). The team-name pair is snapshotted at config load/reload so per-toggle work skips
- * a config read.
+ * Scoreboard-team management for nameplate visuals, respecting foreign team ownership.
+ *
+ * <p>Under the default {@link TeamConflictPolicy#PRESERVE_EXISTING}, players already on another
+ * mod's or vanilla {@code /team} scoreboard team are never evicted or modified. Only teams created
+ * and tracked in {@link TeamOwnershipData} are styled or cleaned up.
  */
+@Mod.EventBusSubscriber(modid = MODID)
 public final class TeamManager {
-    private static volatile String cachedCombatTeam = "ct_combat";
-    private static volatile String cachedPeaceTeam = "ct_peace";
 
     private TeamManager() {}
 
-    @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD)
-    public static final class Cache {
-        @SubscribeEvent
-        public static void onConfigLoadOrReload(ModConfigEvent event) {
-            if (event.getConfig().getSpec() != CTConfig.SERVER_SPEC) return;
-            cachedCombatTeam = CTConfig.combatTeamName.get();
-            cachedPeaceTeam = CTConfig.peaceTeamName.get();
-        }
+    @SubscribeEvent
+    public static void onServerStarted(ServerStartedEvent event) {
+        styleTeams(event.getServer());
     }
 
-    public static void ensureTeamsExist(Scoreboard scoreboard) {
-        if (!CTConfig.useScoreboardTeams.get()) return;
-        if (cachedCombatTeam.equals(cachedPeaceTeam)) {
-            CombatToggle.LOGGER.warn("Combat and peace team names are identical: '{}'. Scoreboard teams disabled to avoid confusion.", cachedCombatTeam);
+    public static void onConfigReloaded() {
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null) return;
+
+        if (!ServerRules.get().useBossBarTimer) {
+            ServerFeedback.removeAllBossBars();
+        }
+
+        if (!ServerRules.get().useScoreboardTeams) {
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) removePlayerFromTeams(p);
+            cleanupTeams(server);
             return;
         }
-        applyTeamStyle(scoreboard, cachedCombatTeam, ChatFormatting.RED, CTConfig.combatEmoji.get());
-        applyTeamStyle(scoreboard, cachedPeaceTeam, ChatFormatting.BLUE, CTConfig.peaceEmoji.get());
+        styleTeams(server);
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            boolean effective = CombatPolicyService.effectiveMode(p).effectiveCombat();
+            updatePlayerTeam(p, effective);
+        }
+        cleanupRetiredOwnedTeams(server);
     }
 
-    private static void applyTeamStyle(Scoreboard scoreboard, String teamName, ChatFormatting color, String emoji) {
+    public static void styleTeams(MinecraftServer server) {
+        ServerRules.Rules rules = ServerRules.get();
+        if (!rules.teamsUsable) return;
+        Scoreboard scoreboard = server.getScoreboard();
+        TeamOwnershipData owned = TeamOwnershipData.get(server);
+        applyTeamStyle(scoreboard, owned, rules.combatTeamName, ChatFormatting.RED, rules.combatEmoji, rules);
+        applyTeamStyle(scoreboard, owned, rules.peaceTeamName, ChatFormatting.BLUE, rules.peaceEmoji, rules);
+    }
+
+    private static void applyTeamStyle(Scoreboard scoreboard, TeamOwnershipData owned,
+                                       String teamName, ChatFormatting color,
+                                       String emoji, ServerRules.Rules rules) {
         PlayerTeam team = scoreboard.getPlayerTeam(teamName);
-        if (team == null) team = scoreboard.addPlayerTeam(teamName);
+        if (team == null) {
+            team = scoreboard.addPlayerTeam(teamName);
+            owned.markOwned(teamName);
+        } else if (!owned.owns(teamName)) {
+            // Existing team not yet recorded in ownership data: recognize default CT names safely,
+            // refuse to restyle an unrelated pre-existing foreign team under PRESERVE_EXISTING.
+            if (isDefaultCtName(teamName)) {
+                owned.markOwned(teamName);
+            } else if (rules.teamConflictPolicy == TeamConflictPolicy.PRESERVE_EXISTING) {
+                CombatToggle.LOGGER.warn(
+                        "Scoreboard team '{}' already exists and is not owned by Combat Toggle; skipping style override under PRESERVE_EXISTING.",
+                        teamName);
+                return;
+            } else {
+                CombatToggle.LOGGER.warn(
+                        "Overriding pre-existing scoreboard team '{}' under OVERRIDE_WITH_WARNING.",
+                        teamName);
+                owned.markOwned(teamName);
+            }
+        }
 
-        team.setColor(CTConfig.useNameplateColors.get() ? color : ChatFormatting.RESET);
-        team.setPlayerPrefix(CTConfig.useEmojiPrefixes.get() ? Component.literal(emoji) : Component.empty());
-        team.setAllowFriendlyFire(true);
-        team.setSeeFriendlyInvisibles(false);
+        ChatFormatting wantColor = rules.useNameplateColors ? color : ChatFormatting.RESET;
+        if (team.getColor() != wantColor) team.setColor(wantColor);
+
+        Component wantPrefix = rules.useEmojiPrefixes ? Component.literal(emoji) : Component.empty();
+        if (!wantPrefix.equals(team.getPlayerPrefix())) team.setPlayerPrefix(wantPrefix);
+
+        if (!team.isAllowFriendlyFire()) team.setAllowFriendlyFire(true);
+        if (team.canSeeFriendlyInvisibles()) team.setSeeFriendlyInvisibles(false);
     }
 
-    public static void updatePlayerTeam(ServerPlayer player, boolean combatEnabled) {
-        if (!CTConfig.useScoreboardTeams.get()) {
+    /** Membership update — preserves foreign scoreboard teams by default. */
+    public static void updatePlayerTeam(ServerPlayer player, boolean effectiveCombat) {
+        if (player == null || player.server == null) return;
+        ServerRules.Rules rules = ServerRules.get();
+        if (!rules.teamsUsable) {
             removePlayerFromTeams(player);
             return;
         }
-        if (cachedCombatTeam.equals(cachedPeaceTeam)) return;
 
         Scoreboard scoreboard = player.getScoreboard();
-        ensureTeamsExist(scoreboard);
-
+        TeamOwnershipData owned = TeamOwnershipData.get(player.server);
         String name = player.getScoreboardName();
+        String targetName = effectiveCombat ? rules.combatTeamName : rules.peaceTeamName;
 
-        // Only disturb our own teams — leave assignments by other team-managing mods alone.
         PlayerTeam current = scoreboard.getPlayersTeam(name);
-        if (current != null && (cachedCombatTeam.equals(current.getName()) || cachedPeaceTeam.equals(current.getName()))) {
+        if (current != null && targetName.equals(current.getName())) return;
+
+        if (current != null && !isOurTeam(current.getName(), rules, owned)) {
+            if (rules.teamConflictPolicy == TeamConflictPolicy.PRESERVE_EXISTING) {
+                // Respect the player's real scoreboard team — never evict them!
+                return;
+            }
+            CombatToggle.LOGGER.warn("Moving player {} off foreign scoreboard team '{}' onto '{}' (OVERRIDE_WITH_WARNING)",
+                    name, current.getName(), targetName);
+            scoreboard.removePlayerFromTeam(name, current);
+        } else if (current != null) {
             scoreboard.removePlayerFromTeam(name, current);
         }
 
-        String targetName = combatEnabled ? cachedCombatTeam : cachedPeaceTeam;
         PlayerTeam target = scoreboard.getPlayerTeam(targetName);
-        if (target != null) {
+        if (target == null) {
+            styleTeams(player.server);
+            target = scoreboard.getPlayerTeam(targetName);
+        }
+        if (target != null && (owned.owns(targetName) || isDefaultCtName(targetName))) {
             scoreboard.addPlayerToTeam(name, target);
-            CombatToggle.LOGGER.debug("Assigned {} to team {}", name, targetName);
+            CombatToggle.LOGGER.debug("Assigned {} to visual team {}", name, targetName);
         }
     }
 
     public static void removePlayerFromTeams(ServerPlayer player) {
+        if (player == null || player.server == null) return;
+        ServerRules.Rules rules = ServerRules.get();
         Scoreboard scoreboard = player.getScoreboard();
+        TeamOwnershipData owned = TeamOwnershipData.get(player.server);
         String name = player.getScoreboardName();
         PlayerTeam current = scoreboard.getPlayersTeam(name);
-        if (current != null && (cachedCombatTeam.equals(current.getName()) || cachedPeaceTeam.equals(current.getName()))) {
+        if (current != null && isOurTeam(current.getName(), rules, owned)) {
             scoreboard.removePlayerFromTeam(name, current);
         }
+    }
+
+    /** Removes only empty teams owned by Combat Toggle. */
+    public static int cleanupTeams(MinecraftServer server) {
+        ServerRules.Rules rules = ServerRules.get();
+        Scoreboard scoreboard = server.getScoreboard();
+        TeamOwnershipData owned = TeamOwnershipData.get(server);
+        Set<String> candidates = new HashSet<>(owned.allOwned());
+        if (isDefaultCtName(rules.combatTeamName)) candidates.add(rules.combatTeamName);
+        if (isDefaultCtName(rules.peaceTeamName)) candidates.add(rules.peaceTeamName);
+
+        int removed = 0;
+        for (String name : candidates) {
+            PlayerTeam team = scoreboard.getPlayerTeam(name);
+            if (team == null) {
+                owned.unmarkOwned(name);
+            } else if (team.getPlayers().isEmpty() && (owned.owns(name) || isDefaultCtName(name))) {
+                scoreboard.removePlayerTeam(team);
+                owned.unmarkOwned(name);
+                removed++;
+            }
+        }
+        if (removed > 0) CombatToggle.LOGGER.info("Removed {} empty Combat Toggle scoreboard team(s)", removed);
+        return removed;
+    }
+
+    private static void cleanupRetiredOwnedTeams(MinecraftServer server) {
+        ServerRules.Rules rules = ServerRules.get();
+        Scoreboard scoreboard = server.getScoreboard();
+        TeamOwnershipData owned = TeamOwnershipData.get(server);
+        for (String name : new HashSet<>(owned.allOwned())) {
+            if (name.equals(rules.combatTeamName) || name.equals(rules.peaceTeamName)) continue;
+            PlayerTeam team = scoreboard.getPlayerTeam(name);
+            if (team == null) {
+                owned.unmarkOwned(name);
+            } else if (team.getPlayers().isEmpty()) {
+                scoreboard.removePlayerTeam(team);
+                owned.unmarkOwned(name);
+            }
+        }
+    }
+
+    private static boolean isOurTeam(String teamName, ServerRules.Rules rules, TeamOwnershipData owned) {
+        return owned.owns(teamName)
+                || (isDefaultCtName(teamName) && (rules.combatTeamName.equals(teamName) || rules.peaceTeamName.equals(teamName)));
+    }
+
+    private static boolean isDefaultCtName(String name) {
+        return "ct_combat".equals(name) || "ct_peace".equals(name)
+                || "!ct_combat".equals(name) || "!ct_peace".equals(name);
     }
 }

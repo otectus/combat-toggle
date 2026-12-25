@@ -8,10 +8,12 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
 
 /**
- * Client-keybind path. The vanilla-fallback path goes through {@code /ct} which calls
- * {@link ToggleService#requestToggle} directly, so this packet only exists for modded clients.
+ * Client-keybind path. The vanilla-fallback path goes through {@code /ct}, which calls
+ * {@link ToggleService#toggle} directly, so this packet only exists for modded clients.
  *
- * <p>Empty payload: the request is identified by the sender ({@code ctx.getSender()}).
+ * <p>Empty payload: the request is identified by the sender ({@code ctx.getSender()}), so there is
+ * nothing for a malicious client to forge — it can only ever ask to toggle itself, and the shared
+ * rate limit in {@link ToggleService} governs how often.
  */
 public final class C2SRequestTogglePacket {
 

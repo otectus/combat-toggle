@@ -44,4 +44,37 @@ public enum HudAnchor {
         }
         return new int[] { x, y };
     }
+
+    /**
+     * The exact inverse of {@link #computeXY}: given a desired top-left pixel position, produce the
+     * offsets that would place the HUD there under this anchor.
+     *
+     * <p>This is what lets the in-game config screen offer drag-to-position — the user moves a preview
+     * box, and the anchor-relative offsets that reproduce it are written back to the config. TOML
+     * anchor arithmetic is otherwise the single most confusing part of configuring this HUD.
+     */
+    public static int[] computeOffsets(HudAnchor a, int x, int y, int screenW, int screenH, int hudW, int hudH) {
+        int offX;
+        int offY;
+        switch (a) {
+            case TOP_LEFT:      offX = x;                            offY = y;                            break;
+            case TOP_CENTER:    offX = x - (screenW - hudW) / 2;     offY = y;                            break;
+            case TOP_RIGHT:     offX = screenW - hudW - x;           offY = y;                            break;
+            case CENTER_LEFT:   offX = x;                            offY = y - (screenH - hudH) / 2;     break;
+            case CENTER:        offX = x - (screenW - hudW) / 2;     offY = y - (screenH - hudH) / 2;     break;
+            case CENTER_RIGHT:  offX = screenW - hudW - x;           offY = y - (screenH - hudH) / 2;     break;
+            case BOTTOM_LEFT:   offX = x;                            offY = screenH - hudH - y;           break;
+            case BOTTOM_CENTER: offX = x - (screenW - hudW) / 2;     offY = screenH - hudH - y;           break;
+            case BOTTOM_RIGHT:  offX = screenW - hudW - x;           offY = screenH - hudH - y;           break;
+            case CUSTOM:
+            default:            offX = x;                            offY = y;                            break;
+        }
+        return new int[] { offX, offY };
+    }
+
+    /** Next anchor in declaration order, wrapping — used by the config screen's cycle button. */
+    public HudAnchor next() {
+        HudAnchor[] all = values();
+        return all[(ordinal() + 1) % all.length];
+    }
 }

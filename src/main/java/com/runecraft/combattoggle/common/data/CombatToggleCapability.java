@@ -1,5 +1,6 @@
 package com.runecraft.combattoggle.common.data;
 
+import com.runecraft.combattoggle.common.ServerRules;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -21,10 +22,8 @@ import org.jetbrains.annotations.Nullable;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Forge capability that hosts {@link CombatToggleData} on every {@link Player} entity. The capability
- * is attached at entity-construction time and survives logout/login automatically (vanilla persists
- * capability NBT in {@code playerdata/<uuid>.dat}). On respawn, {@link PlayerEvent.Clone} fires; we
- * copy the old player's data into the new one so death does not wipe Combat Toggle state.
+ * Forge capability hosting {@link CombatToggleData} on every {@link Player} entity, with proper
+ * {@link LazyOptional} invalidation and re-arming during {@link PlayerEvent.Clone}.
  */
 public final class CombatToggleCapability {
 
@@ -48,19 +47,22 @@ public final class CombatToggleCapability {
         @SubscribeEvent
         public static void onAttach(AttachCapabilitiesEvent<net.minecraft.world.entity.Entity> event) {
             if (!(event.getObject() instanceof Player)) return;
-            event.addCapability(ID, new Provider());
+            Provider provider = new Provider();
+            event.addCapability(ID, provider);
+            event.addListener(provider::invalidate);
         }
 
         @SubscribeEvent
         public static void onClone(PlayerEvent.Clone event) {
             Player oldPlayer = event.getOriginal();
             Player newPlayer = event.getEntity();
-            // Caps on the original are invalidated immediately after death; revive briefly to read them.
+            boolean wasDeath = event.isWasDeath();
+            boolean clearTag = ServerRules.get().clearTagOnDeath;
             oldPlayer.reviveCaps();
             try {
                 oldPlayer.getCapability(CAPABILITY).ifPresent(oldData ->
                         newPlayer.getCapability(CAPABILITY).ifPresent(newData ->
-                                newData.copyFrom(oldData)));
+                                newData.copyFrom(oldData, wasDeath, clearTag)));
             } finally {
                 oldPlayer.invalidateCaps();
             }
@@ -69,10 +71,17 @@ public final class CombatToggleCapability {
 
     private static final class Provider implements ICapabilityProvider, INBTSerializable<CompoundTag> {
         private final CombatToggleData instance = new CombatToggleData();
-        private final LazyOptional<CombatToggleData> handle = LazyOptional.of(() -> instance);
+        private LazyOptional<CombatToggleData> handle = LazyOptional.of(() -> instance);
+
+        void invalidate() {
+            handle.invalidate();
+        }
 
         @Override
         public @NotNull <T> LazyOptional<T> getCapability(@NotNull Capability<T> cap, @Nullable Direction side) {
+            if (cap == CAPABILITY && !handle.isPresent()) {
+                handle = LazyOptional.of(() -> instance);
+            }
             return CAPABILITY.orEmpty(cap, handle);
         }
 

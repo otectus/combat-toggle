@@ -1,13 +1,21 @@
 modLoader="javafml"
 loaderVersion="[43,)"
 license="GPL-3.0"
-issueTrackerURL=""
+issueTrackerURL="https://github.com/otectus/combat-toggle/issues"
 
 [[mods]]
 modId="combattoggle"
-version="1.2.0"
+version="2.1.0"
 displayName="Combat Toggle"
-description="A PvP mode toggle system with combat tagging and cooldowns. Server-installable; vanilla clients can join and use the /ct command."
+displayURL="https://www.curseforge.com/minecraft/mc-mods/combat-toggle"
+logoFile="logo.png"
+description='''
+A PvP mode toggle system with combat tagging, cooldowns, and anti-cheese enforcement.
+
+Server-installable: vanilla clients can join and use /ct, /combat, /peace and see live combat-tag
+countdowns on the action bar without installing anything. Installing it client-side adds a mode HUD,
+on-screen timers, a toggle keybind, and an in-game settings screen.
+'''
 displayTest="IGNORE_SERVER_VERSION"
 credits="Runecraft"
 authors="Runecraft"

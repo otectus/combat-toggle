@@ -9,18 +9,18 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 /**
- * Server-side-installable network channel.
+ * Server-side-installable optional network channel.
  *
- * <p>Critical: {@link NetworkRegistry#acceptMissingOr(java.util.function.Predicate)} on both sides
- * means the handshake passes if the peer either (a) doesn't have the channel registered (vanilla)
- * or (b) has the same protocol version. Vanilla clients can connect; mismatched-version modded
- * clients get a clean handshake rejection.
- *
- * <p>Combined with {@code displayTest="IGNORE_SERVER_VERSION"} in mods.toml, this is the entire
- * "server-installable optional client" pattern for Forge 1.19.2.
+ * <p>{@link NetworkRegistry#acceptMissingOr(java.util.function.Predicate)} on both sides allows
+ * vanilla and modded-without-Combat-Toggle clients to join freely while rejecting mismatched older
+ * modded clients cleanly at handshake time.
  */
 public final class PacketHandler {
-    private static final String PROTOCOL = "1";
+    /**
+     * Bumped to "3" for 2.1.0 (carries effective mode, override context, self-toggle lock, and
+     * arena entry grace). Vanilla clients remain completely unaffected.
+     */
+    private static final String PROTOCOL = "3";
     private static int id = 0;
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
@@ -42,14 +42,16 @@ public final class PacketHandler {
                 .decoder(S2CSyncStatePacket::decode)
                 .consumerMainThread(S2CSyncStatePacket::handle)
                 .add();
+
+        CHANNEL.messageBuilder(C2SClientHelloPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(C2SClientHelloPacket::encode)
+                .decoder(C2SClientHelloPacket::decode)
+                .consumerMainThread(C2SClientHelloPacket::handle)
+                .add();
     }
 
-    /**
-     * Sends a packet to a player. If the client doesn't have the mod (vanilla), the SimpleChannel
-     * silently drops the message — never throws. Server-side toggle paths can call this
-     * unconditionally without checking client modness.
-     */
     public static void sendToPlayer(ServerPlayer player, Object msg) {
+        if (player == null || player.connection == null) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
     }
 
