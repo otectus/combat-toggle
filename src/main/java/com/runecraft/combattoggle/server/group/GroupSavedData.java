@@ -2,6 +2,7 @@ package com.runecraft.combattoggle.server.group;
 
 import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.policy.RegionBounds;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -30,10 +31,10 @@ public final class GroupSavedData extends SavedData {
 
     public static GroupSavedData get(MinecraftServer server) {
         return server.overworld().getDataStorage()
-                .computeIfAbsent(GroupSavedData::load, GroupSavedData::new, FILE_ID);
+                .computeIfAbsent(new SavedData.Factory<>(GroupSavedData::new, GroupSavedData::load), FILE_ID);
     }
 
-    public static GroupSavedData load(CompoundTag tag) {
+    public static GroupSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         GroupSavedData data = new GroupSavedData();
         ListTag list = tag.getList("groups", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -48,7 +49,7 @@ public final class GroupSavedData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag) {
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         for (ManagedGroup g : groups.values()) {
             list.add(g.save());

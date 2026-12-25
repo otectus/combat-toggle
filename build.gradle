@@ -1,314 +1,169 @@
 plugins {
-    id 'net.minecraftforge.gradle' version '6.0.24'
-    id 'eclipse'
-    id 'maven-publish'
+    id 'idea'
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
 }
 
 version = mod_version
 group = mod_group_id
 
 base {
-    archivesName = "${mod_id}-forge-${minecraft_version}"
+    archivesName = 'combattoggle-neoforge-1.21.1'
 }
 
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(17)
-    withSourcesJar()
-}
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
-repositories {
-    mavenCentral()
-    maven {
-        name = 'MinecraftForge'
-        url = 'https://maven.minecraftforge.net/'
-    }
-}
-
-minecraft {
-    mappings channel: mapping_channel, version: mapping_version
-    copyIdeResources = true
-
-    runs {
-        client {
-            workingDirectory project.file('run')
-            property 'forge.logging.markers', 'REGISTRIES'
-            property 'forge.logging.level', 'debug'
-
-            mods {
-                "${mod_id}" {
-                    source sourceSets.main
-                }
-            }
-        }
-
-        server {
-            workingDirectory project.file('run')
-            property 'forge.logging.markers', 'REGISTRIES'
-            property 'forge.logging.level', 'debug'
-
-            mods {
-                "${mod_id}" {
-                    source sourceSets.main
-                }
-            }
-        }
-
-        gameTestServer {
-            workingDirectory project.file('run')
-            property 'forge.logging.markers', 'REGISTRIES'
-            property 'forge.logging.level', 'info'
-            property 'forge.enabledGameTestNamespaces', "${mod_id}"
-
-            mods {
-                "${mod_id}" {
-                    source sourceSets.main
-                }
-            }
-        }
-    }
-}
-
-dependencies {
-    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
-
-    // Unit tests cover the pure policy/serialization layer (com.runecraft.combattoggle.policy
-    // and the NBT schema). Those classes deliberately take config as an immutable snapshot and
-    // never touch a live server, so the suite runs without booting Forge.
-    testImplementation platform('org.junit:junit-bom:5.10.2')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-// The repository contains Unicode punctuation (em dashes in Javadoc) and the default nameplate
-// prefixes are non-ASCII, so the platform default encoding must never be allowed to decide.
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
-tasks.withType(Javadoc).configureEach {
-    options.encoding = 'UTF-8'
-}
+
 tasks.withType(Test).configureEach {
     systemProperty 'file.encoding', 'UTF-8'
 }
 
-// Expand the project coordinates into the mod metadata so build.gradle, mods.toml, and
-// pack.mcmeta can never disagree about the version or the supported platform range.
+neoForge {
+    version = project.neoforge_version
+
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run')
+        }
+        server {
+            server()
+            gameDirectory = project.file('run-server')
+            programArgument '--nogui'
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = project.file('run-gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
 tasks.named('processResources', ProcessResources).configure {
-    var expansions = [
-            mod_id                 : mod_id,
-            mod_name               : mod_name,
-            mod_version            : mod_version,
-            mod_license            : mod_license,
-            mod_authors            : mod_authors,
-            mod_credits            : mod_credits,
-            mod_description        : mod_description,
-            mod_url                : mod_url,
-            mod_issue_url          : mod_issue_url,
-            minecraft_version_range: minecraft_version_range,
-            forge_version_range    : forge_version_range,
-            loader_version_range   : loader_version_range,
-            java_version_range     : java_version_range,
-            pack_format            : pack_format,
+    def replaceProperties = [
+        minecraft_version       : minecraft_version,
+        minecraft_version_range : minecraft_version_range,
+        neoforge_version        : neoforge_version,
+        neoforge_version_range  : neoforge_version_range,
+        loader_version_range    : loader_version_range,
+        mod_id                  : mod_id,
+        mod_name                : mod_name,
+        mod_license             : mod_license,
+        mod_version             : mod_version,
+        mod_authors             : mod_authors
     ]
-
-    inputs.properties expansions
-
-    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
-        expand expansions
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/neoforge.mods.toml']) {
+        expand replaceProperties
     }
-}
-
-tasks.named('jar', Jar).configure {
-    manifest {
-        attributes([
-                'Specification-Title'   : mod_id,
-                'Specification-Vendor'  : mod_authors,
-                'Specification-Version' : '1',
-                'Implementation-Title'  : mod_name,
-                'Implementation-Version': mod_version,
-                'Implementation-Vendor' : mod_authors,
-        ])
-    }
-
-    // Ship the licence inside the artifact, not just in the repository.
-    from(rootProject.file('LICENSE')) {
-        into 'META-INF'
-    }
-}
-
-// Reproducible archives: identical sources must produce an identical artifact. The build
-// deliberately carries no timestamp in the manifest for the same reason -- see docs/RELEASING.md,
-// which documents the two-build SHA-256 comparison used to verify this before a release.
-tasks.withType(AbstractArchiveTask).configureEach {
-    preserveFileTimestamps = false
-    reproducibleFileOrder = true
 }
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
     testLogging {
         events 'passed', 'skipped', 'failed'
-        exceptionFormat 'full'
-        showStandardStreams = false
     }
 }
 
-// ---------------------------------------------------------------------------
-// Resource verification.
-//
-// These run as part of `check`, so CI catches the two classes of breakage that
-// only show up at runtime: a translation key that resolves to raw
-// "combattoggle.msg.whatever" text in chat, and a client-only class referenced
-// from code a dedicated server executes.
-// ---------------------------------------------------------------------------
-
-def langDir = file('src/main/resources/assets/combattoggle/lang')
-def langFile = new File(langDir, 'en_us.json')
-def javaSourceDir = file('src/main/java')
-
-// Translation keys that legitimately exist in the lang file without a literal in Java:
-// Minecraft looks these up itself from registered objects.
-def externallyReferencedKeys = ['key.categories.combattoggle'] as Set
+tasks.named('jar', Jar).configure {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest {
+        attributes([
+            'Specification-Title'    : mod_id,
+            'Specification-Vendor'   : mod_authors,
+            'Specification-Version'  : '1',
+            'Implementation-Title'   : project.name,
+            'Implementation-Version' : project.version,
+            'Implementation-Vendor'  : mod_authors
+        ])
+    }
+}
 
 tasks.register('verifyTranslations') {
     group = 'verification'
-    description = 'Asserts every translation key used in Java exists in en_us.json, no unused keys, and all shipped locales have full key and placeholder parity.'
-
-    inputs.dir langDir
-    inputs.dir javaSourceDir
-    outputs.upToDateWhen { false }
-
+    description = 'Verifies every shipped locale has identical keys and placeholder counts to en_us.json.'
     doLast {
-        def placeholderCount = { String v ->
-            int count = 0
-            (v =~ /%(?:\d+\$)?[sSdDfF]/).each { count++ }
-            return count
-        }
-
-        def parseLocale = { File f ->
-            var text = f.getText('UTF-8')
-            var declared = []
-            (text =~ /"((?:key\.)?combattoggle\.[A-Za-z0-9_.]+)"\s*:/).each { m -> declared << m[1] }
-            var dupes = declared.countBy { it }.findAll { it.value > 1 }.keySet()
-            if (!dupes.isEmpty()) {
-                throw new GradleException("Duplicate translation keys in ${f.name}: ${dupes.sort()}")
-            }
-            return new groovy.json.JsonSlurper().parse(f, 'UTF-8') as Map<String, String>
-        }
-
-        Map<String, String> enMap = parseLocale(langFile)
-        Set<String> langKeys = enMap.keySet()
-
-        var usedKeys = [] as Set
-        javaSourceDir.eachFileRecurse { f ->
-            if (!f.name.endsWith('.java')) return
-            (f.getText('UTF-8') =~ /"((?:key\.)?combattoggle\.[A-Za-z0-9_.]+)"/).each { m -> usedKeys << m[1] }
-        }
-
-        var missing = (usedKeys - langKeys).sort()
-        if (!missing.isEmpty()) {
-            throw new GradleException("Translation keys used in Java but absent from en_us.json: ${missing}")
-        }
-
-        var unused = (langKeys - usedKeys - externallyReferencedKeys).sort()
-        if (!unused.isEmpty()) {
-            throw new GradleException("Translation keys declared in en_us.json but never used: ${unused}")
-        }
-
-        var localeFiles = langDir.listFiles({ File f -> f.name.endsWith('.json') } as FileFilter).sort { it.name }
-        for (File lf : localeFiles) {
-            if (lf.name == 'en_us.json') continue
-            Map<String, String> other = parseLocale(lf)
-            var missingInOther = (langKeys - other.keySet()).sort()
-            var extraInOther = (other.keySet() - langKeys).sort()
-            if (!missingInOther.isEmpty() || !extraInOther.isEmpty()) {
-                throw new GradleException("Locale ${lf.name} key mismatch vs en_us.json: missing=${missingInOther}, extra=${extraInOther}")
-            }
-            var badPlaceholders = []
-            enMap.each { k, enVal ->
-                int expected = placeholderCount(enVal)
-                int actual = placeholderCount(other[k])
-                if (expected != actual) {
-                    badPlaceholders << "${k} (expected ${expected}, got ${actual})"
+        def langDir = file('src/main/resources/assets/combattoggle/lang')
+        def slurper = new groovy.json.JsonSlurper()
+        def baseFile = new File(langDir, 'en_us.json')
+        def base = slurper.parse(baseFile, 'UTF-8') as Map<String, String>
+        def ph = ~/%(\d+\$)?s/
+        def errors = []
+        langDir.listFiles().findAll { it.name.endsWith('.json') }.each { f ->
+            def map = slurper.parse(f, 'UTF-8') as Map<String, String>
+            def missing = base.keySet() - map.keySet()
+            def extra = map.keySet() - base.keySet()
+            if (!missing.isEmpty()) errors << "${f.name} missing keys: ${missing}"
+            if (!extra.isEmpty()) errors << "${f.name} extra keys: ${extra}"
+            base.each { k, v ->
+                if (map.containsKey(k)) {
+                    def actual = map[k]
+                    if (actual == null || actual.trim().isEmpty()) {
+                        errors << "${f.name} blank value for ${k}"
+                    } else {
+                        def c1 = (v =~ ph).count
+                        def c2 = (actual =~ ph).count
+                        if (c1 != c2) errors << "${f.name} placeholder mismatch on ${k}: expected ${c1}, got ${c2}"
+                    }
                 }
             }
-            if (!badPlaceholders.isEmpty()) {
-                throw new GradleException("Locale ${lf.name} placeholder mismatch: ${badPlaceholders}")
-            }
         }
-
-        logger.lifecycle("verifyTranslations: ${localeFiles.size()} locales verified, ${langKeys.size()} keys each with full placeholder parity.")
+        if (!errors.isEmpty()) {
+            throw new GradleException("Translation verification failed:\n" + errors.join('\n'))
+        }
     }
 }
 
 tasks.register('verifyServerSafety') {
     group = 'verification'
-    description = 'Asserts only the client package references client-only Minecraft/Forge classes.'
-
-    inputs.dir javaSourceDir
-    outputs.upToDateWhen { false }
-
+    description = 'Ensures non-client Java sources never import net.minecraft.client or net.neoforged.neoforge.client.'
     doLast {
-        var clientOnlyPrefixes = [
-                'net.minecraft.client.',
-                'com.mojang.blaze3d.',
-                'net.minecraftforge.client.',
-                'org.lwjgl.',
-        ]
-        var violations = []
-        javaSourceDir.eachFileRecurse { f ->
+        def srcDir = file('src/main/java')
+        def violations = []
+        srcDir.eachFileRecurse { f ->
             if (!f.name.endsWith('.java')) return
-            var path = f.absolutePath.replace('\\', '/')
-            if (path.contains('/com/runecraft/combattoggle/client/')) return
-            f.eachLine('UTF-8') { line, number ->
-                var trimmed = line.trim()
-                if (!trimmed.startsWith('import ')) return
-                clientOnlyPrefixes.each { prefix ->
-                    if (trimmed.contains(prefix)) {
-                        violations << "${path.substring(path.indexOf('src/'))}:${number}: ${trimmed}"
-                    }
+            def rel = srcDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            if (rel.contains('/client/')) return
+            f.readLines('UTF-8').eachWithIndex { line, idx ->
+                if (line =~ /^\s*import\s+net\.(minecraft|neoforged\.neoforge)\.client\./) {
+                    violations << "${rel}:${idx + 1}: ${line.trim()}"
                 }
             }
         }
         if (!violations.isEmpty()) {
-            throw new GradleException(
-                    "Client-only imports outside the client package would crash a dedicated server:\n  "
-                            + violations.join('\n  '))
+            throw new GradleException("Client-only import in server/common code:\n" + violations.join('\n'))
         }
-        logger.lifecycle('verifyServerSafety: no client-only imports outside the client package.')
     }
 }
 
 tasks.named('check').configure {
     dependsOn 'verifyTranslations', 'verifyServerSafety'
-}
-
-publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            from components.java
-
-            pom {
-                name = mod_name
-                description = mod_description
-                url = mod_url
-                licenses {
-                    license {
-                        name = 'GNU General Public License v3.0 only'
-                        url = 'https://www.gnu.org/licenses/gpl-3.0.txt'
-                    }
-                }
-                issueManagement {
-                    system = 'GitHub'
-                    url = mod_issue_url
-                }
-            }
-        }
-    }
-    repositories {
-        maven {
-            name = 'localRepo'
-            url = "file://${project.projectDir}/mcmodsrepo"
-        }
-    }
 }

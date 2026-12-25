@@ -7,11 +7,11 @@ import com.runecraft.combattoggle.server.RegionTracker;
 import com.runecraft.combattoggle.server.ServerFeedback;
 import com.runecraft.combattoggle.util.TeamManager;
 import net.minecraft.server.MinecraftServer;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.config.ModConfigEvent;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.config.ModConfigEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
@@ -19,7 +19,7 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
  * Rebuilds the validated config snapshot on load/reload and reconciles live world state on the
  * server thread.
  */
-@Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = MODID)
 public final class ConfigReloadHandler {
 
     private ConfigReloadHandler() {}
@@ -51,6 +51,6 @@ public final class ConfigReloadHandler {
         TeamManager.reconcile(server);
         RegionTracker.reevaluateAll(server);
         CombatStateService.syncAll(server);
-        MinecraftForge.EVENT_BUS.post(new CombatPolicyReloadedEvent(server));
+        NeoForge.EVENT_BUS.post(new CombatPolicyReloadedEvent(server));
     }
 }

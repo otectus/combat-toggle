@@ -3,7 +3,7 @@ package com.runecraft.combattoggle.server.group;
 import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.api.GroupInfo;
 import com.runecraft.combattoggle.api.GroupPolicyMode;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Method;

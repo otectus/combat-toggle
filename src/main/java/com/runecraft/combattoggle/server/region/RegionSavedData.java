@@ -4,6 +4,7 @@ import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.api.RegionPolicy;
 import com.runecraft.combattoggle.policy.RegionBounds;
 import com.runecraft.combattoggle.policy.RegionSpatialIndex;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -34,10 +35,10 @@ public final class RegionSavedData extends SavedData {
     public RegionSavedData() {}
 
     public static RegionSavedData get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(RegionSavedData::load, RegionSavedData::new, FILE_ID);
+        return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(RegionSavedData::new, RegionSavedData::load), FILE_ID);
     }
 
-    public static RegionSavedData load(CompoundTag tag) {
+    public static RegionSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         RegionSavedData data = new RegionSavedData();
         ListTag list = tag.getList("regions", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -54,7 +55,7 @@ public final class RegionSavedData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag) {
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         for (RegionBounds r : index.all()) {
             list.add(writeRegion(r));

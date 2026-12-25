@@ -30,7 +30,7 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.common.MinecraftForge;
+import net.neoforged.neoforge.common.NeoForge;
 
 import java.util.Collection;
 import java.util.List;
@@ -176,7 +176,7 @@ final class GroupCommands {
             src.sendFailure(Component.translatable("combattoggle.cmd.group_exists", id));
             return 0;
         }
-        MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+        NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                 src.getServer(), group.toInfo(), CombatGroupPolicyChangedEvent.Action.CREATED));
         audit(src, "group_create id=" + group.qualifiedId());
         src.sendSuccess(() -> Component.translatable("combattoggle.cmd.group_created",
@@ -195,7 +195,7 @@ final class GroupCommands {
             return 0;
         }
         resyncMembers(src.getServer(), deleted.members());
-        MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+        NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                 src.getServer(), deleted.toInfo(), CombatGroupPolicyChangedEvent.Action.DELETED));
         audit(src, "group_delete id=" + deleted.qualifiedId());
         src.sendSuccess(() -> Component.translatable("combattoggle.cmd.group_deleted", deleted.qualifiedId()), true);
@@ -253,7 +253,7 @@ final class GroupCommands {
         }
         if (changed > 0) {
             data.touch();
-            MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+            NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                     src.getServer(), g.toInfo(), CombatGroupPolicyChangedEvent.Action.MEMBERSHIP_CHANGED));
             audit(src, (add ? "group_add" : "group_remove") + " id=" + g.qualifiedId() + " count=" + changed);
         }
@@ -279,7 +279,7 @@ final class GroupCommands {
         boolean changed = add ? g.addLeader(target.getUUID()) : g.removeLeader(target.getUUID());
         if (changed) {
             data.touch();
-            MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+            NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                     src.getServer(), g.toInfo(), CombatGroupPolicyChangedEvent.Action.UPDATED));
             audit(src, (add ? "group_leader_add" : "group_leader_remove") + " id=" + g.qualifiedId()
                     + " target=" + target.getScoreboardName());
@@ -302,7 +302,7 @@ final class GroupCommands {
         }
         g.setFriendlyFireOverride(value);
         data.touch();
-        MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+        NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                 src.getServer(), g.toInfo(), CombatGroupPolicyChangedEvent.Action.UPDATED));
         String label = value == null ? "default" : (value ? "allow" : "deny");
         audit(src, "group_ff id=" + g.qualifiedId() + " ff=" + label);
@@ -363,7 +363,7 @@ final class GroupCommands {
             CombatStateService.sync(member);
         }
 
-        MinecraftForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
+        NeoForge.EVENT_BUS.post(new CombatGroupPolicyChangedEvent(
                 server, g.toInfo(), CombatGroupPolicyChangedEvent.Action.UPDATED));
         audit(src, "group_policy id=" + g.qualifiedId() + " policy=" + mode.name());
         src.sendSuccess(() -> Component.translatable("combattoggle.cmd.group_policy_set",

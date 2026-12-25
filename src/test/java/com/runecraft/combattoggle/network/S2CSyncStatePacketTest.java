@@ -6,43 +6,51 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class S2CSyncStatePacketTest {
 
     @Test
-    void roundTripsAllFieldsAndClampsExtremeValues() {
-        String longLabel = "A".repeat(120);
-        S2CSyncStatePacket original = new S2CSyncStatePacket(
-                false, true,
-                15_200L, 999_999_999L,
-                true, CooldownSource.PVP,
-                4_100L, true,
-                false, EffectiveModeResult.OverrideKind.COMBAT_ARENA,
-                longLabel, 3_500L);
+    void roundTripsAllFieldsAndClampsBounds() {
+        S2CSyncStatePacket in = new S2CSyncStatePacket(
+                false, true, 15_000L, 60_000L, true, CooldownSource.PVP,
+                false, 3_000L, true, 4_000L,
+                EffectiveModeResult.OverrideKind.COMBAT_ARENA, "Arena Alpha");
 
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        S2CSyncStatePacket.encode(original, buf);
-        S2CSyncStatePacket decoded = S2CSyncStatePacket.decode(buf);
+        S2CSyncStatePacket.STREAM_CODEC.encode(buf, in);
+        S2CSyncStatePacket out = S2CSyncStatePacket.STREAM_CODEC.decode(buf);
 
-        assertFalse(decoded.enabled);
-        assertTrue(decoded.effectiveCombat);
-        assertEquals(16_000L, decoded.combatTagRemainingMs); // ceil(15.2s) = 16s
-        assertEquals(S2CSyncStatePacket.MAX_SECONDS * 1000L, decoded.cooldownRemainingMs);
-        assertTrue(decoded.cooldownBlocksNextToggle);
-        assertEquals(CooldownSource.PVP, decoded.cooldownSource);
-        assertEquals(5_000L, decoded.warmupRemainingMs);
-        assertTrue(decoded.pendingCombat);
-        assertFalse(decoded.canSelfToggle);
-        assertEquals(EffectiveModeResult.OverrideKind.COMBAT_ARENA, decoded.overrideKind);
-        assertEquals(S2CSyncStatePacket.MAX_LABEL_LENGTH, decoded.overrideLabel.length());
-        assertEquals(4_000L, decoded.graceRemainingMs);
+        assertFalse(out.enabled);
+        assertTrue(out.effectiveCombat);
+        assertEquals(15_000L, out.combatTagRemainingMs);
+        assertEquals(60_000L, out.cooldownRemainingMs);
+        assertTrue(out.cooldownBlocksNextToggle);
+        assertEquals(CooldownSource.PVP, out.cooldownSource);
+        assertFalse(out.canSelfToggle);
+        assertEquals(3_000L, out.warmupRemainingMs);
+        assertTrue(out.pendingCombat);
+        assertEquals(4_000L, out.graceRemainingMs);
+        assertEquals(EffectiveModeResult.OverrideKind.COMBAT_ARENA, out.overrideKind);
+        assertEquals("Arena Alpha", out.overrideLabel);
     }
 
     @Test
-    void clampsNegativeWireSecondsToZero() {
-        assertEquals(0, S2CSyncStatePacket.clampSeconds(-50));
-        assertEquals(0, S2CSyncStatePacket.msToSecondsCeil(-100L));
-        assertEquals(S2CSyncStatePacket.MAX_SECONDS, S2CSyncStatePacket.clampSeconds(Integer.MAX_VALUE));
+    void clampsNegativeAndOversizedDurations() {
+        S2CSyncStatePacket in = new S2CSyncStatePacket(
+                true, true, -500L, Long.MAX_VALUE, false, CooldownSource.NONE,
+                true, -1L, false, Long.MAX_VALUE,
+                EffectiveModeResult.OverrideKind.NONE, "");
+
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        S2CSyncStatePacket.STREAM_CODEC.encode(buf, in);
+        S2CSyncStatePacket out = S2CSyncStatePacket.STREAM_CODEC.decode(buf);
+
+        assertEquals(0L, out.combatTagRemainingMs);
+        assertEquals(S2CSyncStatePacket.MAX_REMAINING_MS, out.cooldownRemainingMs);
+        assertEquals(0L, out.warmupRemainingMs);
+        assertEquals(S2CSyncStatePacket.MAX_REMAINING_MS, out.graceRemainingMs);
     }
 }

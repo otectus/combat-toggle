@@ -2,7 +2,7 @@ package com.runecraft.combattoggle.api.events;
 
 import com.runecraft.combattoggle.api.RegionInfo;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**

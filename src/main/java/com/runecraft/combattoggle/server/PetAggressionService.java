@@ -11,9 +11,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.phys.AABB;
-import net.minecraftforge.event.entity.living.LivingChangeTargetEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -23,13 +23,9 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
  * Prevents player-owned pets, mounts, and supported modded summons from acquiring or retaining
- * hostile AI targets against protected players or their owned entities.
- *
- * <p>Uses the exact same {@link CombatPolicyService} decision as damage enforcement so target
- * acquisition, retaliation, and attack authorization always agree. Never interferes with PvE
- * (pets defending against zombies, skeletons, pillagers, etc.).
+ * hostile AI targets against protected players or their owned entities on NeoForge 1.21.1.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class PetAggressionService {
 
     private static final double CLEAR_RADIUS = 32.0D;
@@ -41,26 +37,22 @@ public final class PetAggressionService {
         ServerSettings settings = CTConfig.server();
         if (!settings.suppressPetPvpTargeting()) return;
 
-        LivingEntity newTarget = event.getNewTarget();
+        LivingEntity newTarget = event.getNewAboutToBeSetTarget();
         if (newTarget == null) return;
         if (!(event.getEntity() instanceof Mob mob)) return;
         if (!(mob.level() instanceof ServerLevel level)) return;
 
         MinecraftServer server = level.getServer();
 
-        // Fast exit for non-owned wild mobs (zombies, skeletons, wild wolves, NPCs without player owner).
         DamageAttribution.Attribution mobOwner = DamageAttribution.resolveEntityOwner(server, mob);
         if (!mobOwner.isPlayer()) return;
 
-        // Only evaluate player-related targets (players or protected player-owned pets/mounts).
-        // Normal PvE targets (hostile mobs, wild animals) exit here untouched.
         DamageAttribution.Attribution victimOwner = DamageAttribution.resolveProtectedVictim(
                 server, newTarget, settings.protectPeacePlayersPets(), settings.protectOfflineOwnersPets());
         if (!victimOwner.isPlayer()) return;
 
-        // Never allow a pet to target its own owner (or another pet of the same owner via PvP check).
         if (mobOwner.playerId().equals(victimOwner.playerId())) {
-            event.setNewTarget(null);
+            event.setNewAboutToBeSetTarget(null);
             clearAngerIfMatching(mob, victimOwner.playerId());
             return;
         }
@@ -70,16 +62,12 @@ public final class PetAggressionService {
                 server, level, mobOwner, victimOwner, newTarget, indirect, null);
 
         if (decision.isDenied()) {
-            event.setNewTarget(null);
+            event.setNewAboutToBeSetTarget(null);
             clearAngerIfMatching(mob, victimOwner.playerId());
             CombatMetrics.petTargetBlocked();
         }
     }
 
-    /**
-     * Defence-in-depth when an owned mob's attack was denied at {@code LivingAttackEvent}: clears
-     * stale target and neutral-mob anger so a wolf does not keep chasing a protected player forever.
-     */
     public static void clearMobTargetOnBlockedAttack(@Nullable Entity attackerEntity, @Nullable UUID protectedOwnerId) {
         if (!(attackerEntity instanceof Mob mob)) return;
         if (mob.getTarget() != null) {
@@ -88,10 +76,6 @@ public final class PetAggressionService {
         clearAngerIfMatching(mob, protectedOwnerId);
     }
 
-    /**
-     * Selectively clears disallowed PvP targets on nearby owned mobs when a player switches to
-     * Peace mode or enters a safe zone. Leaves valid PvE targets untouched.
-     */
     public static void clearDisallowedTargetsNear(ServerPlayer player) {
         if (player == null || !CTConfig.server().suppressPetPvpTargeting()) return;
         ServerLevel level = player.serverLevel();
@@ -111,7 +95,6 @@ public final class PetAggressionService {
                     server, target, settings.protectPeacePlayersPets(), settings.protectOfflineOwnersPets());
             if (!targetOwner.isPlayer()) continue;
 
-            // Only touch mobs owned by this player OR targeting this player/their pets.
             if (!playerId.equals(mobOwner.playerId()) && !playerId.equals(targetOwner.playerId())) continue;
 
             CombatDecision decision = CombatPolicyService.evaluateAttributed(

@@ -6,33 +6,34 @@ import com.runecraft.combattoggle.config.CTConfig;
 import com.runecraft.combattoggle.policy.EffectiveModeResult;
 import com.runecraft.combattoggle.util.TextUtil;
 import net.minecraft.Util;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
-import net.minecraftforge.client.gui.overlay.ForgeGui;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * The on-screen mode indicator, showing effective mode truthfully alongside any active region,
- * group policy, self-toggle lock, and countdowns.
+ * On-screen mode indicator registered via NeoForge 1.21.1 {@link RegisterGuiLayersEvent}.
  */
-@Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+@EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
 public final class CombatHudOverlay {
 
+    private static final ResourceLocation LAYER_ID =
+            ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "hud");
     private static final ResourceLocation PEACE_TEX =
-            new ResourceLocation(CombatToggle.MODID, "textures/gui/peace.png");
+            ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "textures/gui/peace.png");
     private static final ResourceLocation COMBAT_TEX =
-            new ResourceLocation(CombatToggle.MODID, "textures/gui/combat.png");
+            ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "textures/gui/combat.png");
     private static final ResourceLocation PEACE_COMPACT_TEX =
-            new ResourceLocation(CombatToggle.MODID, "textures/gui/peace_compact.png");
+            ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "textures/gui/peace_compact.png");
     private static final ResourceLocation COMBAT_COMPACT_TEX =
-            new ResourceLocation(CombatToggle.MODID, "textures/gui/combat_compact.png");
+            ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "textures/gui/combat_compact.png");
 
     private static final int WIDE_WIDTH = 51;
     private static final int COMPACT_WIDTH = 19;
@@ -60,17 +61,19 @@ public final class CombatHudOverlay {
     private CombatHudOverlay() {}
 
     @SubscribeEvent
-    public static void registerOverlays(RegisterGuiOverlaysEvent event) {
-        event.registerAboveAll("combat_toggle", CombatHudOverlay::render);
+    public static void registerLayers(RegisterGuiLayersEvent event) {
+        event.registerAboveAll(LAYER_ID, CombatHudOverlay::render);
     }
 
-    private static void render(ForgeGui gui, GuiGraphics g, float partialTick, int screenW, int screenH) {
+    private static void render(GuiGraphics g, DeltaTracker deltaTracker) {
         if (!CTConfig.showHud.get()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.options.hideGui || mc.screen != null) return;
         if (!ClientCombatState.isInitialized()) return;
 
+        int screenW = g.guiWidth();
+        int screenH = g.guiHeight();
         boolean compact = CTConfig.compactHud.get();
         int width = compact ? COMPACT_WIDTH : WIDE_WIDTH;
 
@@ -81,7 +84,6 @@ public final class CombatHudOverlay {
         y = clamp(y, 0, Math.max(0, screenH - HEIGHT));
 
         float alpha = CTConfig.hudOpacityPercent.get() / 100.0F;
-        // Always draw the EFFECTIVE badge so a Peace player inside a forced arena never sees a Peace shield.
         ResourceLocation texture = texture(compact, ClientCombatState.isEffectiveCombat());
 
         RenderSystem.enableBlend();

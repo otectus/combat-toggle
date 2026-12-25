@@ -4,17 +4,18 @@ import com.runecraft.combattoggle.config.CTConfig;
 import com.runecraft.combattoggle.config.ServerSettings;
 import com.runecraft.combattoggle.data.CombatToggleData;
 import com.runecraft.combattoggle.server.ClientModPresence;
+import com.runecraft.combattoggle.server.CombatLogBody;
 import com.runecraft.combattoggle.server.CombatStateService;
 import com.runecraft.combattoggle.server.RegionTracker;
 import com.runecraft.combattoggle.server.ServerFeedback;
 import com.runecraft.combattoggle.util.GameClock;
+import com.runecraft.combattoggle.util.TextUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,13 +27,9 @@ import java.util.UUID;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Single server ticker driving watch-set timers (warm-ups, respawn protection, arena entry grace,
- * elytra blocks, action-bar/bossbar countdowns, delayed client-mod notice), self-healing tag expiry,
- * explosion-attribution pruning, and region-transition tracking.
- *
- * <p>On an idle server with no regions and no active timers, returns after two empty-check reads.
+ * Single server ticker on NeoForge 1.21.1 ({@link ServerTickEvent.Post}).
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class CombatTagTickHandler {
 
     private static final long ELYTRA_MSG_THROTTLE_TICKS = 100L;
@@ -49,10 +46,8 @@ public final class CombatTagTickHandler {
     }
 
     @SubscribeEvent
-    public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
-
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
         if (server == null) return;
 
         long nowTick = GameClock.now(server);
@@ -61,14 +56,13 @@ public final class CombatTagTickHandler {
 
         if (secondBoundary) {
             IndirectCombatGateEvents.pruneExplosions(nowTick);
+            CombatLogBody.tickBodies(server, nowTick);
         }
 
-        // Region checks run 4x/sec and short-circuit immediately when no regions/spawnSafe exist.
         if ((tickCount % 5) == 0) {
             RegionTracker.tick(server, nowTick);
         }
 
-        // Self-healing combat tag expiry sweep
         if (!CombatStateService.tracker().isEmpty()) {
             CombatStateService.tracker().tick(
                     nowTick,
@@ -114,7 +108,6 @@ public final class CombatTagTickHandler {
                                              ServerSettings settings) {
         boolean stillBusy = false;
 
-        // Pending warm-up
         if (data.hasPendingMode()) {
             if (nowTick >= data.getPendingModeAtTick()) {
                 CombatStateService.commitPendingWarmup(player, data);
@@ -128,7 +121,6 @@ public final class CombatTagTickHandler {
             }
         }
 
-        // Respawn protection expiry
         if (data.getRespawnProtectionUntilTick() != com.runecraft.combattoggle.policy.TagPolicy.NO_TAG_TICK) {
             if (data.isRespawnProtected(nowTick)) {
                 stillBusy = true;
@@ -139,7 +131,6 @@ public final class CombatTagTickHandler {
             }
         }
 
-        // Arena entry grace expiry
         if (data.getArenaGraceUntilTick() != com.runecraft.combattoggle.policy.TagPolicy.NO_TAG_TICK) {
             if (data.isArenaGraceActive(nowTick)) {
                 stillBusy = true;
@@ -149,7 +140,6 @@ public final class CombatTagTickHandler {
             }
         }
 
-        // Active tag countdown & elytra restriction
         if (data.isTagged(nowTick)) {
             stillBusy = true;
 
@@ -159,7 +149,7 @@ public final class CombatTagTickHandler {
                 if (prev == null || (nowTick - prev) >= ELYTRA_MSG_THROTTLE_TICKS) {
                     LAST_ELYTRA_MSG.put(player.getUUID(), nowTick);
                     ServerFeedback.tell(player, Component.translatable("combattoggle.msg.tagged_blocked_elytra",
-                            com.runecraft.combattoggle.util.TextUtil.formatRemaining(data.getCombatTagRemainingMs(nowTick))));
+                            TextUtil.formatRemaining(data.getCombatTagRemainingMs(nowTick))));
                 }
             }
 
@@ -171,7 +161,6 @@ public final class CombatTagTickHandler {
             }
         }
 
-        // Delayed optional client-mod notice
         Long due = CombatStateService.noticeDue().get(player.getUUID());
         if (due != null) {
             if (nowTick >= due) {

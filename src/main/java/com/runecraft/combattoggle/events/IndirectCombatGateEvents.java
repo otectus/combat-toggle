@@ -8,6 +8,7 @@ import com.runecraft.combattoggle.server.CombatPolicyService;
 import com.runecraft.combattoggle.server.DamageAttribution;
 import com.runecraft.combattoggle.util.GameClock;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -23,22 +24,21 @@ import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.entity.projectile.ThrownPotion;
 import net.minecraft.world.entity.vehicle.MinecartTNT;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.alchemy.PotionUtils;
+import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraftforge.common.util.FakePlayer;
-import net.minecraftforge.event.entity.ProjectileImpactEvent;
-import net.minecraftforge.event.entity.living.MobEffectEvent;
-import net.minecraftforge.event.entity.player.AttackEntityEvent;
-import net.minecraftforge.event.entity.player.PlayerInteractEvent;
-import net.minecraftforge.event.level.ExplosionEvent;
-import net.minecraftforge.eventbus.api.Event;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -48,13 +48,10 @@ import java.util.UUID;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Indirect PvP vector gates: harmful splash/lingering potions, area-effect clouds, fishing hooks,
- * end crystals, TNT minecarts, primed TNT, respawn anchors, and Nether/End beds.
- *
- * <p>Every gate delegates to the single authoritative {@link CombatPolicyService} rather than
- * maintaining separate PvP rules.
+ * Indirect PvP vector gates on NeoForge 1.21.1: harmful splash/lingering potions, area-effect
+ * clouds, fishing hooks, end crystals, TNT minecarts, primed TNT, respawn anchors, and Nether/End beds.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class IndirectCombatGateEvents {
 
     private static final double SPLASH_X = 4.0D;
@@ -86,14 +83,11 @@ public final class IndirectCombatGateEvents {
         RECENT_EXPLOSIONS.clear();
     }
 
-    // ------------------------------------------------ potions & fishing hooks
-
     @SubscribeEvent
     public static void onProjectileImpact(ProjectileImpactEvent event) {
         Entity projectile = event.getProjectile();
         if (!(projectile.level() instanceof ServerLevel level)) return;
 
-        // Record crystal / TNT minecart projectile hits for explosion attribution
         if (event.getRayTraceResult() instanceof EntityHitResult hit && isExplosive(hit.getEntity())) {
             DamageAttribution.Attribution shooter = DamageAttribution.resolveEntityOwner(level.getServer(), projectile);
             if (shooter.isPlayer()) {
@@ -129,7 +123,7 @@ public final class IndirectCombatGateEvents {
             CombatDecision decision = CombatPolicyService.evaluateAttributed(
                     server, level, thrower, victimAttr, victim, false, null);
             if (decision.isDenied()) {
-                event.setImpactResult(ProjectileImpactEvent.ImpactResult.STOP_AT_CURRENT_NO_DAMAGE);
+                event.setCanceled(true);
                 potion.discard();
                 CombatEnforcementEvents.reportDenied(thrower.online(), victim, victim, decision, null);
                 return;
@@ -153,7 +147,7 @@ public final class IndirectCombatGateEvents {
         CombatDecision decision = CombatPolicyService.evaluateAttributed(
                 server, level, angler, victimAttr, target, indirect, null);
         if (decision.isDenied()) {
-            event.setImpactResult(ProjectileImpactEvent.ImpactResult.STOP_AT_CURRENT_NO_DAMAGE);
+            event.setCanceled(true);
             hook.discard();
             CombatEnforcementEvents.reportDenied(angler.online(), victimAttr.online(), target, decision, null);
         }
@@ -167,7 +161,7 @@ public final class IndirectCombatGateEvents {
         LivingEntity target = event.getEntity();
         if (!(target.level() instanceof ServerLevel level)) return;
         MobEffectInstance instance = event.getEffectInstance();
-        if (instance == null || instance.getEffect().getCategory() != MobEffectCategory.HARMFUL) return;
+        if (instance == null || instance.getEffect().value().getCategory() != MobEffectCategory.HARMFUL) return;
 
         MinecraftServer server = level.getServer();
         DamageAttribution.Attribution victimAttr = DamageAttribution.resolveProtectedVictim(
@@ -181,20 +175,19 @@ public final class IndirectCombatGateEvents {
             CombatDecision decision = CombatPolicyService.evaluateAttributed(
                     server, level, owner, victimAttr, target, !(target instanceof ServerPlayer), null);
             if (decision.isDenied()) {
-                event.setResult(Event.Result.DENY);
+                event.setResult(MobEffectEvent.Applicable.Result.DO_NOT_APPLY);
                 return;
             }
         }
     }
 
     private static boolean isHarmfulPotion(ItemStack stack) {
-        for (MobEffectInstance effect : PotionUtils.getMobEffects(stack)) {
-            if (effect.getEffect().getCategory() == MobEffectCategory.HARMFUL) return true;
+        PotionContents contents = stack.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
+        for (MobEffectInstance effect : contents.getAllEffects()) {
+            if (effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL) return true;
         }
         return false;
     }
-
-    // --------------------------------------------------- explosion attribution
 
     @SubscribeEvent
     public static void onAttackExplosive(AttackEntityEvent event) {
@@ -257,7 +250,7 @@ public final class IndirectCombatGateEvents {
         if (!settings.isDimensionActive(level.dimension().location().toString())) return;
 
         long nowTick = GameClock.now(server);
-        DamageAttribution.Attribution sourceAttr = resolveExplosionSource(server, level, event);
+        DamageAttribution.Attribution sourceAttr = resolveExplosionSource(server, event);
 
         Iterator<Entity> it = affected.iterator();
         while (it.hasNext()) {
@@ -290,7 +283,6 @@ public final class IndirectCombatGateEvents {
     }
 
     private static DamageAttribution.Attribution resolveExplosionSource(MinecraftServer server,
-                                                                        ServerLevel level,
                                                                         ExplosionEvent.Detonate event) {
         Entity direct = event.getExplosion().getDirectSourceEntity();
         if (direct != null) {

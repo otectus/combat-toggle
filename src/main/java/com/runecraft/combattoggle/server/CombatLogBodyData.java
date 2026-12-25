@@ -1,5 +1,6 @@
 package com.runecraft.combattoggle.server;
 
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -55,10 +56,10 @@ public final class CombatLogBodyData extends SavedData {
 
     public static CombatLogBodyData get(MinecraftServer server) {
         return server.overworld().getDataStorage()
-                .computeIfAbsent(CombatLogBodyData::load, CombatLogBodyData::new, FILE_ID);
+                .computeIfAbsent(new SavedData.Factory<>(CombatLogBodyData::new, CombatLogBodyData::load), FILE_ID);
     }
 
-    public static CombatLogBodyData load(CompoundTag tag) {
+    public static CombatLogBodyData load(CompoundTag tag, HolderLookup.Provider registries) {
         CombatLogBodyData data = new CombatLogBodyData();
         CompoundTag all = tag.getCompound("bodies");
         for (String key : all.getAllKeys()) {
@@ -70,7 +71,7 @@ public final class CombatLogBodyData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag) {
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         CompoundTag all = new CompoundTag();
         records.forEach((id, record) -> all.put(id.toString(), record.save()));
         tag.put("bodies", all);
@@ -91,5 +92,9 @@ public final class CombatLogBodyData extends SavedData {
 
     public void touch() {
         setDirty();
+    }
+
+    public java.util.List<Map.Entry<UUID, Record>> entriesSnapshot() {
+        return new java.util.ArrayList<>(records.entrySet());
     }
 }

@@ -1,0 +1,32 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+issueTrackerURL="https://github.com/otectus/combat-toggle/issues"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+displayURL="https://www.curseforge.com/minecraft/mc-mods/combat-toggle"
+logoFile="logo.png"
+authors="${mod_authors}"
+description='''
+A lightweight, server-first mutual-consent PvP utility with PvP regions/arenas, granular admin
+permissions, group friendly-fire policies, pet & indirect-damage protection, and combat-logging
+safeguards. Vanilla and unmodded clients can join freely; installing client-side adds a mode HUD,
+timers, and a toggle keybind.
+'''
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="${neoforge_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="${minecraft_version_range}"
+ordering="NONE"
+side="BOTH"

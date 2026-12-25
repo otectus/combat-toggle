@@ -22,10 +22,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import static com.runecraft.combattoggle.CombatToggle.LOGGER;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
@@ -33,7 +33,7 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
 /**
  * Login, respawn, dimension-change, and logout handling.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class PlayerLifecycleEvents {
 
     private static final String LEGACY_ROOT = "combat_toggle";
@@ -129,7 +129,7 @@ public final class PlayerLifecycleEvents {
             data.clearArenaGrace();
 
             // Post CombatLoggedOutEvent before combat-log handling tears down or freezes state
-            MinecraftForge.EVENT_BUS.post(new CombatLoggedOutEvent(player, remainingTag));
+            NeoForge.EVENT_BUS.post(new CombatLoggedOutEvent(player, remainingTag));
 
             handleCombatLog(player, data, nowTick, remainingTag);
         });

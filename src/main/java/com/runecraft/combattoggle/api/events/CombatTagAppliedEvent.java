@@ -2,7 +2,7 @@ package com.runecraft.combattoggle.api.events;
 
 import com.runecraft.combattoggle.api.TagChangeResult;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 /**
  * Posted after a player is freshly combat-tagged or has a running tag extended. Not cancelable —

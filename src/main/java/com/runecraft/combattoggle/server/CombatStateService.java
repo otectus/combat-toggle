@@ -29,7 +29,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraftforge.common.MinecraftForge;
+import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
@@ -337,7 +337,7 @@ public final class CombatStateService {
 
         CombatToggleStateChangeEvent event =
                 new CombatToggleStateChangeEvent(player, currentCombat, targetCombat, reason);
-        if (MinecraftForge.EVENT_BUS.post(event)) {
+        if (NeoForge.EVENT_BUS.post(event).isCanceled()) {
             CombatMetrics.modeChangeCancelled();
             CombatToggle.LOGGER.debug("Mode change for {} ({}) cancelled by another mod",
                     player.getScoreboardName(), reason);
@@ -469,7 +469,7 @@ public final class CombatStateService {
             CombatMetrics.tagExtended();
         }
 
-        MinecraftForge.EVENT_BUS.post(
+        NeoForge.EVENT_BUS.post(
                 new CombatTagAppliedEvent(player, durationTicks, applied.deadlineTick(), outcome));
 
         return new TagChangeResult(outcome, applied.deadlineTick(), applied.deadlineTick() - nowTick);
@@ -583,7 +583,7 @@ public final class CombatStateService {
 
         ServerFeedback.tell(player, Component.translatable("combattoggle.msg.tag_expired"));
         CombatMetrics.tagExpired();
-        MinecraftForge.EVENT_BUS.post(new CombatTagExpiredEvent(player, deferred));
+        NeoForge.EVENT_BUS.post(new CombatTagExpiredEvent(player, deferred));
 
         if (data.isForcedByTag() && settings.policy().restoreModeAfterTag()) {
             boolean restoreTo = data.isPreForceCombat();

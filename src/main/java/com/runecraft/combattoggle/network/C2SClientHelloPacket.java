@@ -1,38 +1,44 @@
 package com.runecraft.combattoggle.network;
 
+import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.server.ClientModPresence;
-import net.minecraft.network.FriendlyByteBuf;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.network.NetworkEvent;
-
-import java.util.function.Supplier;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
- * Positive handshake sent by the optional client mod on join so the server suppresses the
- * "optional client mod available" notice and shows client presence in {@code /combattoggle list}.
+ * Sent once on login by modded clients so the server suppresses the optional client-mod notice and
+ * reports client presence accurately in {@code /combattoggle get} and {@code /combattoggle list}.
  */
-public final class C2SClientHelloPacket {
+public record C2SClientHelloPacket(String version) implements CustomPacketPayload {
 
-    private static final int MAX_VERSION_LENGTH = 32;
+    public static final int MAX_VERSION_LEN = 32;
 
-    public final String version;
+    public static final Type<C2SClientHelloPacket> TYPE =
+            new Type<>(ResourceLocation.fromNamespaceAndPath(CombatToggle.MODID, "client_hello"));
 
-    public C2SClientHelloPacket(String version) {
-        String clean = version == null ? "" : version.trim();
-        this.version = clean.length() > MAX_VERSION_LENGTH ? clean.substring(0, MAX_VERSION_LENGTH) : clean;
+    public static final StreamCodec<ByteBuf, C2SClientHelloPacket> STREAM_CODEC = StreamCodec.composite(
+            ByteBufCodecs.stringUtf8(MAX_VERSION_LEN),
+            C2SClientHelloPacket::version,
+            C2SClientHelloPacket::new
+    );
+
+    public C2SClientHelloPacket {
+        if (version == null) version = "";
+        if (version.length() > MAX_VERSION_LEN) version = version.substring(0, MAX_VERSION_LEN);
     }
 
-    public static void encode(C2SClientHelloPacket msg, FriendlyByteBuf buf) {
-        buf.writeUtf(msg.version, MAX_VERSION_LENGTH);
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
     }
 
-    public static C2SClientHelloPacket decode(FriendlyByteBuf buf) {
-        return new C2SClientHelloPacket(buf.readUtf(MAX_VERSION_LENGTH));
-    }
-
-    public static void handle(C2SClientHelloPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ServerPlayer sender = ctx.get().getSender();
-        if (sender == null) return;
-        ClientModPresence.markPresent(sender.getUUID(), msg.version);
+    public static void handle(C2SClientHelloPacket msg, IPayloadContext ctx) {
+        if (!(ctx.player() instanceof ServerPlayer player)) return;
+        ClientModPresence.markPresent(player.getUUID(), msg.version());
     }
 }

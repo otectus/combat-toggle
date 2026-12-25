@@ -1,6 +1,6 @@
 {
   "pack": {
-    "pack_format": ${pack_format},
-    "description": "${mod_name} resources"
+    "description": "Combat Toggle resources",
+    "pack_format": 34
   }
 }

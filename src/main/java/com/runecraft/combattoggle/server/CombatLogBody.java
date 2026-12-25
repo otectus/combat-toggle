@@ -20,34 +20,21 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameRules;
-import net.minecraftforge.event.entity.living.LivingAttackEvent;
-import net.minecraftforge.event.entity.living.LivingDeathEvent;
-import net.minecraftforge.event.entity.living.LivingEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 
 import java.util.UUID;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Hardened {@code combatLogAction = KEEP_BODY} stand-in handler.
- *
- * <p>Inventory safety invariants:
- * <ul>
- *   <li>Never spawns for dead, dying, or spectator players.</li>
- *   <li>Respects {@code keepInventory=true} (refuses to strip/drop inventory; caller keeps frozen tag).</li>
- *   <li>Never overwrites an already-outstanding record for the same player UUID.</li>
- *   <li>Persists custody record and confirms entity spawn <em>before</em> clearing player inventory.</li>
- *   <li>Marks {@code looted=true} and nulls {@code inventory} <em>before</em> spawning item entities on
- *       body death so re-entrant death hooks can never double-drop.</li>
- *   <li>Orphaned stand-in entities loaded from chunks after their owner already recovered are discarded
- *       safely on first tick without dropping anything.</li>
- *   <li>Merges recovered items safely on login without overwriting unexpected items.</li>
- * </ul>
+ * Hardened {@code combatLogAction = KEEP_BODY} stand-in handler on NeoForge 1.21.1.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class CombatLogBody {
 
     private CombatLogBody() {}
@@ -55,11 +42,6 @@ public final class CombatLogBody {
     private static final String TAG_OWNER = "ct_body_owner";
     private static final String TAG_EXPIRY = "ct_body_expiry";
 
-    /**
-     * Attempts to spawn a lootable stand-in for a disconnecting combat-tagged player.
-     *
-     * @return true if a body was spawned and took custody of the inventory
-     */
     public static boolean spawnFor(ServerPlayer player, long remainingTagTicks) {
         MinecraftServer server = player.getServer();
         if (server == null) return false;
@@ -95,13 +77,14 @@ public final class CombatLogBody {
         long expiryTick = nowTick + lifetime;
 
         body.moveTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), 0.0F);
-        body.finalizeSpawn(level, level.getCurrentDifficultyAt(body.blockPosition()), MobSpawnType.COMMAND, null, null);
+        body.finalizeSpawn(level, level.getCurrentDifficultyAt(body.blockPosition()), MobSpawnType.COMMAND, null);
         body.setNoAi(true);
         body.setPersistenceRequired();
         body.setCustomName(Component.translatable("combattoggle.entity.body", player.getScoreboardName()));
         body.setCustomNameVisible(true);
         body.setBaby(false);
-        body.setHealth(Math.max(1.0F, (float) (player.getHealth() * settings.combatLogBodyHealthMultiplier())));
+        body.setHealth(Math.max(1.0F, Math.min(body.getMaxHealth(),
+                (float) (player.getHealth() * settings.combatLogBodyHealthMultiplier()))));
 
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             body.setItemSlot(slot, player.getItemBySlot(slot).copy());
@@ -126,7 +109,6 @@ public final class CombatLogBody {
         record.health = player.getHealth();
         bodyData.put(player.getUUID(), record);
 
-        // Clear player inventory ONLY after both entity spawn and SavedData record succeeded.
         player.getInventory().clearContent();
 
         if (settings.auditLog()) {
@@ -136,7 +118,6 @@ public final class CombatLogBody {
         return true;
     }
 
-    /** Settles any outstanding body at login before other login mutations run. */
     public static void resolveOnLogin(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         if (server == null) return;
@@ -151,29 +132,30 @@ public final class CombatLogBody {
             if (body != null) body.discard();
         }
 
-        if (record.looted || record.inventory == null) {
+        ListTag saved = record.inventory;
+        boolean looted = record.looted || saved == null;
+        record.inventory = null;
+        record.bodyEntityId = null;
+        data.remove(player.getUUID());
+
+        if (looted) {
             ServerFeedback.tell(player, Component.translatable("combattoggle.msg.body_looted"));
         } else {
-            restoreInventorySafely(player, record.inventory);
+            restoreInventorySafely(player, saved);
             ServerFeedback.tell(player, Component.translatable("combattoggle.msg.body_recovered"));
         }
-        data.remove(player.getUUID());
     }
 
-    /**
-     * Restores stored inventory without overwriting any unexpected items already in the player's
-     * slots (if the player's inventory is empty, loads slots verbatim; otherwise merges cleanly).
-     */
     static void restoreInventorySafely(ServerPlayer player, ListTag saved) {
         Inventory inv = player.getInventory();
         if (inv.isEmpty()) {
             inv.load(saved);
             return;
         }
-        // Merge slot-by-slot; any collision goes into free inventory space or drops at player's feet.
+        var registries = player.registryAccess();
         for (int i = 0; i < saved.size(); i++) {
             CompoundTag entry = saved.getCompound(i);
-            ItemStack stack = ItemStack.of(entry);
+            ItemStack stack = ItemStack.parseOptional(registries, entry);
             if (stack.isEmpty()) continue;
             int slot = entry.getByte("Slot") & 255;
             if (slot < inv.items.size() && inv.items.get(slot).isEmpty()) {
@@ -188,37 +170,42 @@ public final class CombatLogBody {
         }
     }
 
-    @SubscribeEvent
-    public static void onBodyTick(LivingEvent.LivingTickEvent event) {
-        if (!(event.getEntity() instanceof Zombie body)) return;
-        if (body.level().isClientSide()) return;
-        CompoundTag persist = body.getPersistentData();
-        if (!persist.hasUUID(TAG_OWNER)) return;
-
-        MinecraftServer server = body.getServer();
-        if (server == null) return;
-
-        UUID ownerId = persist.getUUID(TAG_OWNER);
+    /** Called once per second from {@link com.runecraft.combattoggle.events.CombatTagTickHandler}; O(active bodies). */
+    public static void tickBodies(MinecraftServer server, long nowTick) {
         CombatLogBodyData data = CombatLogBodyData.get(server);
-        CombatLogBodyData.Record record = data.get(ownerId);
+        if (data.isEmpty()) return;
 
-        // Orphan check: if owner already reconnected and recovered while this chunk was unloaded, discard immediately.
-        if (record == null || record.looted || !body.getUUID().equals(record.bodyEntityId)) {
-            body.discard();
-            return;
-        }
-
-        long nowTick = GameClock.now(server);
-        if (nowTick >= persist.getLong(TAG_EXPIRY)) {
-            record.bodyEntityId = null;
-            data.touch();
-            body.discard();
+        for (var entry : data.entriesSnapshot()) {
+            CombatLogBodyData.Record record = entry.getValue();
+            if (record.bodyEntityId == null) continue;
+            if (nowTick >= record.expiryTick) {
+                Entity body = findEntity(server, record.bodyEntityId);
+                if (body != null) body.discard();
+                record.bodyEntityId = null;
+                data.touch();
+            }
         }
     }
 
-    /** Only real players may damage a stand-in body (sunlight, fall damage, mobs cannot destroy loot). */
+    /** Discard orphaned stand-in zombies immediately if a chunk loads after the owner recovered. */
+    @SubscribeEvent
+    public static void onBodyJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        Entity entity = event.getEntity();
+        if (!isBody(entity)) return;
+        MinecraftServer server = entity.getServer();
+        if (server == null) return;
+
+        UUID ownerId = entity.getPersistentData().getUUID(TAG_OWNER);
+        CombatLogBodyData data = CombatLogBodyData.get(server);
+        CombatLogBodyData.Record record = data.get(ownerId);
+        if (record == null || record.looted || !entity.getUUID().equals(record.bodyEntityId)) {
+            entity.discard();
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onBodyAttacked(LivingAttackEvent event) {
+    public static void onBodyAttacked(LivingIncomingDamageEvent event) {
         if (!isBody(event.getEntity())) return;
         MinecraftServer server = event.getEntity().getServer();
         if (server == null) return;
@@ -241,7 +228,6 @@ public final class CombatLogBody {
         if (record == null || record.looted || record.inventory == null) return;
         if (record.bodyEntityId != null && !entity.getUUID().equals(record.bodyEntityId)) return;
 
-        // Flip record state BEFORE dropping items so a re-entrant death hook can never double-drop.
         ListTag toDrop = record.inventory;
         record.inventory = null;
         record.looted = true;
@@ -267,8 +253,9 @@ public final class CombatLogBody {
     }
 
     private static void dropInventory(LivingEntity body, ListTag inventory) {
+        var registries = body.registryAccess();
         for (int i = 0; i < inventory.size(); i++) {
-            ItemStack stack = ItemStack.of(inventory.getCompound(i));
+            ItemStack stack = ItemStack.parseOptional(registries, inventory.getCompound(i));
             if (stack.isEmpty()) continue;
             ItemEntity item = new ItemEntity(body.level(), body.getX(), body.getY() + 0.5D, body.getZ(), stack);
             item.setDefaultPickUpDelay();

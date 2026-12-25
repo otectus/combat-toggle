@@ -6,10 +6,10 @@ import com.runecraft.combattoggle.api.ModeChangeOutcome;
 import com.runecraft.combattoggle.api.ModeChangeResult;
 import com.runecraft.combattoggle.api.RegionPolicy;
 import com.runecraft.combattoggle.api.ToggleAccessPolicy;
+import com.runecraft.combattoggle.api.events.CombatToggleStateChangeEvent;
 import com.runecraft.combattoggle.api.events.PvpBlockedEvent;
 import com.runecraft.combattoggle.config.CTConfig;
 import com.runecraft.combattoggle.config.ServerSettings;
-import com.runecraft.combattoggle.config.TeamConflictPolicy;
 import com.runecraft.combattoggle.data.CombatToggleData;
 import com.runecraft.combattoggle.policy.PolicySettings;
 import com.runecraft.combattoggle.policy.RegionBounds;
@@ -31,10 +31,11 @@ import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -48,13 +49,15 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
-import net.minecraftforge.common.ForgeHooks;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.common.util.FakePlayer;
-import net.minecraftforge.event.entity.living.LivingAttackEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.gametest.GameTestHolder;
-import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.common.CommonHooks;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -65,9 +68,7 @@ import java.util.function.Consumer;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * In-world Forge GameTest suite verifying real event-bus hooks, hook ordering, regions/arenas,
- * admin-only policy, groups & scoreboard coexistence, pet protection & AI target suppression,
- * FakePlayer safety, respawn protection, and KEEP_BODY inventory custody.
+ * In-world NeoForge 1.21.1 GameTest suite verifying full behavioral parity with Forge 1.20.1 &amp; 1.19.2.
  */
 @GameTestHolder(MODID)
 @PrefixGameTestTemplate(false)
@@ -82,8 +83,6 @@ public final class CombatToggleGameTests {
             return blocked.isEmpty() ? DenialReason.NONE : blocked.get(0).getReason();
         }
     }
-
-    // ------------------------------------------------------------- 1. Mode matrix
 
     @GameTest(template = TEMPLATE)
     public static void pvpModeMatrixAndNoBlockedSideEffects(GameTestHelper helper) {
@@ -110,18 +109,15 @@ public final class CombatToggleGameTests {
 
             Attempt cOnC = attack(combatA, combatB);
             check(cOnC.allowed(), "Combat -> Combat must be allowed");
-            // On 1.20.1 default (tagOnAttemptedHit=false), LivingHurtEvent commits tag
-            ForgeHooks.onLivingHurt(combatB, combatB.damageSources().playerAttack(combatA), 4.0F);
-            check(CombatToggleData.get(combatA).isTagged(tick), "Allowed hurt must tag attacker");
-            check(CombatToggleData.get(combatB).isTagged(tick), "Allowed hurt must tag victim");
+            commitDamage(combatA, combatB, 4.0F);
+            check(CombatToggleData.get(combatA).isTagged(tick), "Allowed damage must tag attacker");
+            check(CombatToggleData.get(combatB).isTagged(tick), "Allowed damage must tag victim");
         } finally {
             restorePvp(helper, prevPvp);
             cleanUp(peaceA, peaceB, combatA, combatB);
         }
         helper.succeed();
     }
-
-    // ------------------------------------------------------------- 1b. Vanilla PvP disabled
 
     @GameTest(template = TEMPLATE)
     public static void vanillaPvpDisabledHonoredEvenInForcedArena(GameTestHelper helper) {
@@ -147,8 +143,6 @@ public final class CombatToggleGameTests {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------- 2. Upstream cancel respected
-
     @GameTest(template = TEMPLATE)
     public static void upstreamCancelRespectedAndNeverTagged(GameTestHelper helper) {
         boolean prevPvp = enablePvp(helper);
@@ -156,10 +150,10 @@ public final class CombatToggleGameTests {
         CTConfig.setServerSettingsForTesting(withAttemptedTag(prev, true));
         ServerPlayer attacker = testPlayer(helper, "ct_up_a", true, 1, 1, 1);
         ServerPlayer victim = testPlayer(helper, "ct_up_v", true, 3, 1, 3);
-        Consumer<LivingAttackEvent> claimCanceller = e -> {
+        Consumer<LivingIncomingDamageEvent> claimCanceller = e -> {
             if (e.getEntity() == victim) e.setCanceled(true);
         };
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LivingAttackEvent.class, claimCanceller);
+        NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LivingIncomingDamageEvent.class, claimCanceller);
         try {
             Attempt a = attack(attacker, victim);
             check(!a.allowed(), "Upstream claim cancellation must be honored");
@@ -167,15 +161,13 @@ public final class CombatToggleGameTests {
             check(!CombatToggleData.get(attacker).isTagged(tick), "Cancelled attack must never tag attacker");
             check(!CombatToggleData.get(victim).isTagged(tick), "Cancelled attack must never tag victim");
         } finally {
-            MinecraftForge.EVENT_BUS.unregister(claimCanceller);
+            NeoForge.EVENT_BUS.unregister(claimCanceller);
             CTConfig.setServerSettingsForTesting(prev);
             restorePvp(helper, prevPvp);
             cleanUp(attacker, victim);
         }
         helper.succeed();
     }
-
-    // ------------------------------------------------------------- 3. Arenas & cross-border
 
     @GameTest(template = TEMPLATE)
     public static void arenaForcesSameZoneWithoutMutatingSavedPreferenceAndBlocksCrossBorder(GameTestHelper helper) {
@@ -191,28 +183,25 @@ public final class CombatToggleGameTests {
         ServerPlayer insideA = testPlayer(helper, "ct_ar_a", false, 1, 1, 1);
         ServerPlayer insideB = testPlayer(helper, "ct_ar_b", false, 2, 1, 2);
         ServerPlayer outsideC = testPlayer(helper, "ct_ar_c", true, 4, 1, 4);
-        Arrow arrowFromArena = new Arrow(level, insideA);
+        Arrow arrowFromArena = new Arrow(level, insideA, new ItemStack(Items.ARROW), null);
         try {
-            // Both Peace players inside SAME arena -> allowed, tagged, saved preference remains Peace!
             Attempt insideFight = attack(insideA, insideB);
             check(insideFight.allowed(), "Same-arena forced fight should be allowed");
-            ForgeHooks.onLivingHurt(insideB, insideB.damageSources().playerAttack(insideA), 3.0F);
+            commitDamage(insideA, insideB, 3.0F);
             long tick = GameClock.now(level.getServer());
             check(CombatToggleData.get(insideA).isTagged(tick), "Arena attacker should be tagged");
             check(CombatToggleData.get(insideB).isTagged(tick), "Arena victim should be tagged");
             check(!CombatToggleData.get(insideA).isEnabled(), "Arena fight must NEVER overwrite saved Peace preference");
             check(!CombatToggleData.get(insideB).isEnabled(), "Arena fight must NEVER overwrite saved Peace preference");
 
-            // Cross-border melee: inside arena -> outside player must be blocked
             Attempt outHit = attack(insideA, outsideC);
             check(!outHit.allowed(), "Attacker inside forced arena cannot hit player outside");
             check(outHit.reason() == DenialReason.ARENA_CROSS_BORDER, "Expected ARENA_CROSS_BORDER, got " + outHit.reason());
 
-            // Cross-border arrow launched from inside arena hitting outside player -> blocked
             DamageAttribution.writeSnapshot(arrowFromArena, insideA, false);
             DamageSource arrowSrc = outsideC.damageSources().arrow(arrowFromArena, insideA);
             List<PvpBlockedEvent> arrowBlocked = whileRecording(() ->
-                    ForgeHooks.onPlayerAttack(outsideC, arrowSrc, 4.0F));
+                    CommonHooks.onEntityIncomingDamage(outsideC, new DamageContainer(arrowSrc, 4.0F)));
             check(!arrowBlocked.isEmpty() && arrowBlocked.get(0).getReason() == DenialReason.ARENA_CROSS_BORDER,
                     "Arrow fired from arena outside must be blocked with ARENA_CROSS_BORDER");
         } finally {
@@ -223,8 +212,6 @@ public final class CombatToggleGameTests {
         }
         helper.succeed();
     }
-
-    // ------------------------------------------------------------- 4. Safe region blocks both ways
 
     @GameTest(template = TEMPLATE)
     public static void safeRegionBlocksBothDirections(GameTestHelper helper) {
@@ -254,8 +241,6 @@ public final class CombatToggleGameTests {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------- 5. Admin-only policy
-
     @GameTest(template = TEMPLATE)
     public static void adminOnlyPolicyDeniesSelfToggleWhileAdminSetWorks(GameTestHelper helper) {
         ServerSettings prev = CTConfig.server();
@@ -268,7 +253,7 @@ public final class CombatToggleGameTests {
             check(!CombatToggleData.get(player).isEnabled(), "Player must remain Peace");
 
             ModeChangeResult admin = CombatStateService.requestModeChange(player, true,
-                    com.runecraft.combattoggle.api.events.CombatToggleStateChangeEvent.Reason.ADMIN_SET,
+                    CombatToggleStateChangeEvent.Reason.ADMIN_SET,
                     CombatStateService.ChangeOptions.adminSet(false, CTConfig.server().policy(), false, "Console"));
             check(admin.changed(), "Admin set must still work under ADMIN_ONLY");
             check(CombatToggleData.get(player).isEnabled(), "Player must now be Combat");
@@ -278,8 +263,6 @@ public final class CombatToggleGameTests {
         }
         helper.succeed();
     }
-
-    // ------------------------------------------------------------- 6. Groups & scoreboard coexistence
 
     @GameTest(template = TEMPLATE)
     public static void groupFriendlyFireBlocksTeammatesAndPreservesForeignScoreboardTeam(GameTestHelper helper) {
@@ -300,16 +283,13 @@ public final class CombatToggleGameTests {
         PlayerTeam foreignTeam = sb.addPlayerTeam("gt_foreign_fac");
         sb.addPlayerToTeam(a.getScoreboardName(), foreignTeam);
         try {
-            // Friendly fire denied between squadmates A and B
             Attempt ff = attack(a, b);
             check(!ff.allowed() && ff.reason() == DenialReason.FRIENDLY_FIRE_DISABLED,
                     "Expected FRIENDLY_FIRE_DISABLED, got " + ff.reason());
 
-            // Fighting enemy outside group still allowed
             Attempt vsEnemy = attack(a, enemy);
             check(vsEnemy.allowed(), "Attacking non-group Combat player must remain allowed");
 
-            // Scoreboard preservation: TeamManager.updatePlayerTeam must NOT evict A from foreign team!
             TeamManager.reconcile(level.getServer());
             TeamManager.updatePlayerTeam(a, true);
             PlayerTeam after = sb.getPlayersTeam(a.getScoreboardName());
@@ -324,8 +304,6 @@ public final class CombatToggleGameTests {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------- 7. Pets, mounts & AI targeting
-
     @GameTest(template = TEMPLATE)
     public static void petProtectionAndAiTargetSuppressionPreservePve(GameTestHelper helper) {
         boolean prevPvp = enablePvp(helper);
@@ -339,28 +317,23 @@ public final class CombatToggleGameTests {
         peaceOwner.startRiding(horse, true);
         Zombie zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(2, 1, 4));
         try {
-            // 1. Combat player cannot damage Peace player's wolf
             List<PvpBlockedEvent> wolfBlocked = whileRecording(() ->
                     peaceWolf.hurt(peaceWolf.damageSources().playerAttack(attacker), 3.0F));
             check(!wolfBlocked.isEmpty() && wolfBlocked.get(0).isIndirect(),
                     "Peace player's wolf must be protected");
 
-            // 2. Combat player cannot damage Peace player's ridden mount
             List<PvpBlockedEvent> horseBlocked = whileRecording(() ->
                     horse.hurt(horse.damageSources().playerAttack(attacker), 3.0F));
             check(!horseBlocked.isEmpty(), "Peace player's ridden horse must be protected");
 
-            // 3. Combat player's wolf CANNOT acquire Peace player as target (LivingChangeTargetEvent clears it!)
             combatWolf.setTarget(peaceOwner);
             check(combatWolf.getTarget() == null,
                     "Combat player's wolf must not acquire Peace player as target");
 
-            // 4. Peace player's wolf CANNOT acquire Combat player as target
             peaceWolf.setTarget(attacker);
             check(peaceWolf.getTarget() == null,
                     "Peace player's wolf must not acquire Combat player as target");
 
-            // 5. PvE unaffected: Peace player's wolf CAN still target a Zombie!
             peaceWolf.setTarget(zombie);
             check(peaceWolf.getTarget() == zombie,
                     "Peace player's wolf must still be able to target hostile PvE mobs");
@@ -376,8 +349,6 @@ public final class CombatToggleGameTests {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------- 8. FakePlayer safety
-
     @GameTest(template = TEMPLATE)
     public static void fakePlayerDefersToVanillaWithoutCrashing(GameTestHelper helper) {
         boolean prevPvp = enablePvp(helper);
@@ -385,17 +356,15 @@ public final class CombatToggleGameTests {
         FakePlayer fake = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "ct_fake_deployer"));
         ServerPlayer peaceVictim = testPlayer(helper, "ct_fk_v", false, 2, 1, 2);
         try {
-            boolean allowed = ForgeHooks.onPlayerAttack(
-                    peaceVictim, peaceVictim.damageSources().playerAttack(fake), 2.0F);
-            check(allowed, "FakePlayer should defer to vanilla and never crash or impersonate human PvP");
+            DamageSource src = peaceVictim.damageSources().playerAttack(fake);
+            boolean canceled = CommonHooks.onEntityIncomingDamage(peaceVictim, new DamageContainer(src, 2.0F));
+            check(!canceled, "FakePlayer should defer to vanilla and never crash or impersonate human PvP");
         } finally {
             restorePvp(helper, prevPvp);
             cleanUp(peaceVictim);
         }
         helper.succeed();
     }
-
-    // ------------------------------------------------------------- 9. Respawn protection
 
     @GameTest(template = TEMPLATE)
     public static void respawnProtectionBlocksAndAttackingForfeitsIt(GameTestHelper helper) {
@@ -422,8 +391,6 @@ public final class CombatToggleGameTests {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------- 10. KEEP_BODY safety
-
     @GameTest(template = TEMPLATE)
     public static void combatLogBodyRespectsKeepInventoryAndTransfersWithoutDupe(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -433,12 +400,10 @@ public final class CombatToggleGameTests {
         ServerPlayer victim = testPlayer(helper, "ct_kb_v", true, 2, 1, 2);
         victim.getInventory().setItem(0, new ItemStack(Items.DIAMOND_SWORD));
         try {
-            // When keepInventory=true, KEEP_BODY must NOT strip player inventory
             keepInv.set(true, level.getServer());
             check(!CombatLogBody.spawnFor(victim, 200L), "KEEP_BODY must skip when keepInventory=true");
             check(!victim.getInventory().getItem(0).isEmpty(), "Inventory must remain intact under keepInventory");
 
-            // When keepInventory=false, KEEP_BODY transfers items cleanly (exists in exactly one place)
             keepInv.set(false, level.getServer());
             check(CombatLogBody.spawnFor(victim, 200L), "KEEP_BODY should spawn stand-in");
             check(victim.getInventory().isEmpty(), "Player inventory must be cleared after custody transfer");
@@ -447,7 +412,6 @@ public final class CombatToggleGameTests {
             CombatLogBodyData.Record rec = bodyData.get(victim.getUUID());
             check(rec != null && !rec.looted && rec.inventory != null, "SavedData must hold inventory custody");
 
-            // Reconnecting recovers items cleanly and deletes stand-in record
             CombatLogBody.resolveOnLogin(victim);
             check(victim.getInventory().getItem(0).is(Items.DIAMOND_SWORD), "Player must recover exact item on login");
             check(bodyData.get(victim.getUUID()) == null, "Custody record must be removed after recovery");
@@ -476,11 +440,10 @@ public final class CombatToggleGameTests {
         helper.getLevel().getServer().setPvpAllowed(prev);
     }
 
-    /** Real ServerPlayer subclass (NOT FakePlayer) with a no-op packet listener so production FakePlayer exclusion stays intact! */
     private static final class TestServerPlayer extends ServerPlayer {
         TestServerPlayer(ServerLevel level, GameProfile profile) {
-            super(level.getServer(), level, profile);
-            this.connection = new NoOpPacketListener(level.getServer(), this);
+            super(level.getServer(), level, profile, ClientInformation.createDefault());
+            this.connection = new NoOpPacketListener(level.getServer(), this, profile);
         }
 
         @Override
@@ -507,8 +470,8 @@ public final class CombatToggleGameTests {
     }
 
     private static final class NoOpPacketListener extends ServerGamePacketListenerImpl {
-        NoOpPacketListener(MinecraftServer server, ServerPlayer player) {
-            super(server, new NoOpConnection(), player);
+        NoOpPacketListener(MinecraftServer server, ServerPlayer player, GameProfile profile) {
+            super(server, new NoOpConnection(), player, CommonListenerCookie.createInitial(profile, false));
         }
 
         @Override
@@ -516,12 +479,17 @@ public final class CombatToggleGameTests {
 
         @Override
         public void send(Packet<?> packet, @Nullable PacketSendListener listener) {}
+
+        @Override
+        public boolean hasChannel(net.minecraft.resources.ResourceLocation payloadId) {
+            return false;
+        }
     }
 
     private static ServerPlayer testPlayer(GameTestHelper helper, String name, boolean combat,
                                            int x, int y, int z) {
         ServerLevel level = helper.getLevel();
-        GameProfile profile = new GameProfile(UUID.nameUUIDFromBytes(("ct-gt120-" + name).getBytes()), name);
+        GameProfile profile = new GameProfile(UUID.nameUUIDFromBytes(("ct-gt121-" + name).getBytes()), name);
         TestServerPlayer player = new TestServerPlayer(level, profile);
         BlockPos pos = helper.absolutePos(new BlockPos(x, y, z));
         player.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.0F, 0.0F);
@@ -550,30 +518,36 @@ public final class CombatToggleGameTests {
         }
     }
 
+    /** Fires NeoForge's LivingIncomingDamageEvent (returns true = cancelled; we invert to allowed). */
     private static Attempt attack(ServerPlayer attacker, LivingEntity victim) {
         List<PvpBlockedEvent> seen = new ArrayList<>();
         Consumer<PvpBlockedEvent> listener = seen::add;
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, PvpBlockedEvent.class, listener);
-        boolean allowed;
+        NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, PvpBlockedEvent.class, listener);
+        boolean canceled;
         try {
             DamageSource src = victim.damageSources().playerAttack(attacker);
-            allowed = victim instanceof Player
-                    ? ForgeHooks.onPlayerAttack(victim, src, 4.0F)
-                    : ForgeHooks.onLivingAttack(victim, src, 4.0F);
+            canceled = CommonHooks.onEntityIncomingDamage(victim, new DamageContainer(src, 4.0F));
         } finally {
-            MinecraftForge.EVENT_BUS.unregister(listener);
+            NeoForge.EVENT_BUS.unregister(listener);
         }
-        return new Attempt(allowed, seen);
+        return new Attempt(!canceled, seen);
+    }
+
+    private static void commitDamage(ServerPlayer attacker, LivingEntity victim, float amount) {
+        DamageSource src = victim.damageSources().playerAttack(attacker);
+        DamageContainer container = new DamageContainer(src, amount);
+        CommonHooks.onLivingDamagePre(victim, container);
+        CommonHooks.onLivingDamagePost(victim, container);
     }
 
     private static List<PvpBlockedEvent> whileRecording(Runnable action) {
         List<PvpBlockedEvent> seen = new ArrayList<>();
         Consumer<PvpBlockedEvent> listener = seen::add;
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, PvpBlockedEvent.class, listener);
+        NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, PvpBlockedEvent.class, listener);
         try {
             action.run();
         } finally {
-            MinecraftForge.EVENT_BUS.unregister(listener);
+            NeoForge.EVENT_BUS.unregister(listener);
         }
         return seen;
     }

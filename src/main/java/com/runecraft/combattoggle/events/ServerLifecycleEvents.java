@@ -12,17 +12,17 @@ import com.runecraft.combattoggle.server.ServerFeedback;
 import com.runecraft.combattoggle.server.ToggleRateLimiter;
 import com.runecraft.combattoggle.server.region.RegionManager;
 import com.runecraft.combattoggle.util.TeamManager;
-import net.minecraftforge.event.server.ServerStartedEvent;
-import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
  * Server start and stop: establishing and tearing down all world-scoped state cleanly.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class ServerLifecycleEvents {
 
     private ServerLifecycleEvents() {}

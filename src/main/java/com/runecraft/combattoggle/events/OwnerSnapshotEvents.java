@@ -7,10 +7,10 @@ import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraftforge.common.util.FakePlayer;
-import net.minecraftforge.event.entity.EntityJoinLevelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
@@ -18,7 +18,7 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
  * Stamps owner UUID, preferred mode, and launch coordinates onto delayed carriers (projectiles,
  * primed TNT, and lingering area-effect clouds) at spawn time.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class OwnerSnapshotEvents {
 
     private OwnerSnapshotEvents() {}

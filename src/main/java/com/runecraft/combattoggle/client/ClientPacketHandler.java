@@ -3,7 +3,7 @@ package com.runecraft.combattoggle.client;
 import com.runecraft.combattoggle.network.S2CSyncStatePacket;
 
 /**
- * Client-only landing point for incoming packets reached via {@code DistExecutor}.
+ * Isolated client-side packet handler so dedicated servers never classload client types.
  */
 public final class ClientPacketHandler {
 
@@ -22,6 +22,7 @@ public final class ClientPacketHandler {
                 msg.canSelfToggle,
                 msg.overrideKind,
                 msg.overrideLabel,
-                msg.graceRemainingMs);
+                msg.graceRemainingMs
+        );
     }
 }

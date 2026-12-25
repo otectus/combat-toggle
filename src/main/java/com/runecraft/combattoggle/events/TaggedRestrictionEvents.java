@@ -15,12 +15,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraftforge.event.CommandEvent;
-import net.minecraftforge.event.entity.EntityTeleportEvent;
-import net.minecraftforge.event.entity.EntityTravelToDimensionEvent;
-import net.minecraftforge.event.entity.player.PlayerInteractEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.CommandEvent;
+import net.neoforged.neoforge.event.entity.EntityTeleportEvent;
+import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 import java.util.HashMap;
 import java.util.List;
@@ -31,12 +31,9 @@ import java.util.UUID;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Configurable escape-vector restrictions applied only while combat-tagged.
- *
- * <p>Exempts players with {@code combattoggle.admin.bypass} permission and early-outs immediately
- * when a feature is disabled or the player is untagged.
+ * Configurable escape-vector restrictions applied only while combat-tagged on NeoForge 1.21.1.
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class TaggedRestrictionEvents {
 
     private static final long DENIAL_THROTTLE_TICKS = 60L;
@@ -103,7 +100,7 @@ public final class TaggedRestrictionEvents {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         ItemStack stack = event.getItemStack();
         if (!(stack.getItem() instanceof TridentItem)) return;
-        if (EnchantmentHelper.getRiptide(stack) <= 0) return;
+        if (EnchantmentHelper.getTridentSpinAttackStrength(stack, player) <= 0.0F) return;
         if (!isRestrictedTagged(player)) return;
         event.setCanceled(true);
         deny(player, "combattoggle.msg.tagged_blocked_riptide");

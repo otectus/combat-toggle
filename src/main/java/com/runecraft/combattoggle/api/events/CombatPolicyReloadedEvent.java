@@ -1,7 +1,7 @@
 package com.runecraft.combattoggle.api.events;
 
 import net.minecraft.server.MinecraftServer;
-import net.minecraftforge.eventbus.api.Event;
+import net.neoforged.bus.api.Event;
 import org.jetbrains.annotations.Nullable;
 
 /**

@@ -1,68 +1,54 @@
 package com.runecraft.combattoggle.network;
 
-import com.runecraft.combattoggle.CombatToggle;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.network.NetworkDirection;
-import net.minecraftforge.network.NetworkRegistry;
-import net.minecraftforge.network.PacketDistributor;
-import net.minecraftforge.network.simple.SimpleChannel;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Server-installable, vanilla-client-tolerant network channel.
+ * Optional NeoForge 1.21.1 payload registration and channel-safe sending.
  *
- * <p>Protocol history:
- * <ul>
- *   <li>v4 (2.0.0) — sync packet gained {@code cooldownBlocksNextToggle} and {@code cooldownSource}.</li>
- *   <li>v5 (2.1.0) — channel accepts missing peer (vanilla clients connect freely); sync packet
- *       gained effective vs preferred mode, region/group policy overlay label, self-toggle permission
- *       flag, warm-up countdown, and grace/protection countdown; added {@link C2SClientHelloPacket}.</li>
- * </ul>
- *
- * <p>Vanilla clients and Forge clients without Combat Toggle pass the handshake cleanly via
- * {@link NetworkRegistry#acceptMissingOr}; outdated Combat Toggle clients get a clean handshake rejection.
+ * <p>Uses {@link PayloadRegistrar#optional()} so vanilla clients and modded clients without Combat
+ * Toggle can connect freely without handshake rejection. Before sending any server-to-client
+ * payload, {@link #sendToPlayer} verifies {@code player.connection.hasChannel(payload.type())} so
+ * custom payloads are never transmitted on an absent channel.
  */
+@EventBusSubscriber(modid = MODID)
 public final class PacketHandler {
 
     public static final String PROTOCOL = "5";
-    private static int id = 0;
-
-    public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            new ResourceLocation(CombatToggle.MODID, "main"),
-            () -> PROTOCOL,
-            NetworkRegistry.acceptMissingOr(PROTOCOL::equals),
-            NetworkRegistry.acceptMissingOr(PROTOCOL::equals)
-    );
 
     private PacketHandler() {}
 
-    public static void register() {
-        CHANNEL.messageBuilder(C2SRequestTogglePacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
-                .encoder(C2SRequestTogglePacket::encode)
-                .decoder(C2SRequestTogglePacket::decode)
-                .consumerMainThread(C2SRequestTogglePacket::handle)
-                .add();
+    @SubscribeEvent
+    public static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar(PROTOCOL).optional();
 
-        CHANNEL.messageBuilder(S2CSyncStatePacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(S2CSyncStatePacket::encode)
-                .decoder(S2CSyncStatePacket::decode)
-                .consumerMainThread(S2CSyncStatePacket::handle)
-                .add();
+        registrar.playToServer(
+                C2SRequestTogglePacket.TYPE,
+                C2SRequestTogglePacket.STREAM_CODEC,
+                C2SRequestTogglePacket::handle);
 
-        CHANNEL.messageBuilder(C2SClientHelloPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
-                .encoder(C2SClientHelloPacket::encode)
-                .decoder(C2SClientHelloPacket::decode)
-                .consumerMainThread(C2SClientHelloPacket::handle)
-                .add();
+        registrar.playToServer(
+                C2SClientHelloPacket.TYPE,
+                C2SClientHelloPacket.STREAM_CODEC,
+                C2SClientHelloPacket::handle);
+
+        registrar.playToClient(
+                S2CSyncStatePacket.TYPE,
+                S2CSyncStatePacket.STREAM_CODEC,
+                S2CSyncStatePacket::handle);
     }
 
-    /** Sends a packet safely; no-ops for FakePlayers or disconnected entities, and drops silently for vanilla clients. */
-    public static void sendToPlayer(ServerPlayer player, Object msg) {
+    /** Sends {@code payload} only if the player has an active connection supporting this channel. */
+    public static void sendToPlayer(ServerPlayer player, CustomPacketPayload payload) {
         if (player == null || player.connection == null) return;
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
-    }
-
-    public static void sendToServer(Object msg) {
-        CHANNEL.sendToServer(msg);
+        if (!player.connection.hasChannel(payload.type())) return;
+        PacketDistributor.sendToPlayer(player, payload);
     }
 }

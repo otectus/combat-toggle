@@ -2,7 +2,7 @@ package com.runecraft.combattoggle.server;
 
 import com.runecraft.combattoggle.CombatToggle;
 import net.minecraft.world.entity.Entity;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Method;

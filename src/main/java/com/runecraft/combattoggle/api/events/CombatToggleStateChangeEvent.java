@@ -1,8 +1,8 @@
 package com.runecraft.combattoggle.api.events;
 
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.Cancelable;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.bus.api.ICancellableEvent;
 
 /**
  * Posted on the Forge event bus immediately before a Combat Toggle mode change is applied.
@@ -24,8 +24,7 @@ import net.minecraftforge.eventbus.api.Cancelable;
  *
  * <p>Typical use is a safe-zone mod refusing Combat mode inside a protected region.
  */
-@Cancelable
-public class CombatToggleStateChangeEvent extends PlayerEvent {
+public class CombatToggleStateChangeEvent extends PlayerEvent implements ICancellableEvent {
 
     /** Why the mode change was attempted. */
     public enum Reason {

@@ -5,12 +5,12 @@ import com.runecraft.combattoggle.config.CTConfig;
 import com.runecraft.combattoggle.policy.TogglePolicy;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.server.permission.PermissionAPI;
-import net.minecraftforge.server.permission.events.PermissionGatherEvent;
-import net.minecraftforge.server.permission.nodes.PermissionNode;
-import net.minecraftforge.server.permission.nodes.PermissionTypes;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.server.permission.PermissionAPI;
+import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
+import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
+import net.neoforged.neoforge.server.permission.nodes.PermissionTypes;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
@@ -21,7 +21,7 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
  * LuckPerms / FTB Ranks. Non-OP staff granted a specific permission (such as {@code admin.set})
  * never receive unrelated authority (such as {@code admin.bypass} or {@code admin.region}).
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class Permissions {
 
     private Permissions() {}

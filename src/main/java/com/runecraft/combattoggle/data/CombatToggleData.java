@@ -5,19 +5,19 @@ import com.runecraft.combattoggle.policy.CooldownPolicy;
 import com.runecraft.combattoggle.policy.CooldownState;
 import com.runecraft.combattoggle.policy.PolicySettings;
 import com.runecraft.combattoggle.policy.TagPolicy;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
-import net.minecraftforge.common.util.INBTSerializable;
+import net.neoforged.neoforge.common.util.INBTSerializable;
 
 import java.util.Optional;
 
 /**
- * Per-player Combat Toggle state, stored as a Forge capability on the {@link Player}.
+ * Per-player Combat Toggle state stored via NeoForge {@link CombatToggleAttachments#PLAYER_STATE}.
  *
- * <p>Persists the player's <em>preferred mode</em> ({@link #isEnabled()}), independent from
- * location/group effective mode overrides, alongside game-tick deadlines, offline-freeze remainders,
- * respawn protection, and arena entry-grace debounce.
+ * <p>Uses the exact same v1/v2/v3 NBT schema as Forge 1.20.1 so saves migrating from 1.20.1 or
+ * offline edits retain full schema compatibility.
  */
 public final class CombatToggleData implements INBTSerializable<CompoundTag> {
 
@@ -31,7 +31,6 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
     private static final String KEY_FORCED_BY_TAG = "forced_by_tag";
     private static final String KEY_PRE_FORCE_COMBAT = "pre_force_combat";
     private static final String KEY_SEEN_WELCOME = "seen_welcome";
-    // --- schema 3 (2.1.0)
     private static final String KEY_TAG_REMAINING_TICKS = "tag_remaining_ticks";
     private static final String KEY_TOGGLE_CD_REMAINING_TICKS = "toggle_cd_remaining_ticks";
     private static final String KEY_PVP_CD_REMAINING_TICKS = "pvp_cd_remaining_ticks";
@@ -41,9 +40,7 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
     private static final String KEY_ARENA_GRACE_DEBOUNCE_UNTIL = "arena_grace_debounce_until";
     private static final String KEY_TAGGED_IN_ARENA_ONLY = "tagged_in_arena_only";
 
-    /** 1 second = 20 ticks. */
     public static final long TICKS_PER_SECOND = 20L;
-    /** 1 tick = 50 ms. */
     public static final long MS_PER_TICK = 50L;
 
     private boolean enabled;
@@ -56,7 +53,6 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
     private boolean preForceCombat;
     private boolean seenWelcome;
 
-    // schema 3 persisted fields
     private long frozenTagRemainingTicks;
     private long frozenToggleCdRemainingTicks;
     private long frozenPvpCdRemainingTicks;
@@ -66,26 +62,22 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
     private long arenaGraceDebounceUntilTick = TagPolicy.NO_TAG_TICK;
     private boolean taggedInArenaOnly;
 
-    // transient warm-up (cancelled on disconnect)
     private boolean pendingModeCombat;
     private long pendingModeAtTick = TagPolicy.NO_TAG_TICK;
 
     // ---------------------------------------------------------------- lookup
 
     public static CombatToggleData get(ServerPlayer player) {
-        return player.getCapability(CombatToggleCapability.CAPABILITY)
-                .orElseThrow(() -> new IllegalStateException(
-                        "CombatToggle capability missing on " + player.getScoreboardName()));
+        return player.getData(CombatToggleAttachments.PLAYER_STATE.get());
     }
 
     public static Optional<CombatToggleData> find(Player player) {
         if (player == null) return Optional.empty();
-        return player.getCapability(CombatToggleCapability.CAPABILITY).resolve();
+        return Optional.of(player.getData(CombatToggleAttachments.PLAYER_STATE.get()));
     }
 
     // ------------------------------------------------------------ accessors
 
-    /** Preferred (persisted) mode. True = Combat, false = Peace. */
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
 
@@ -156,12 +148,6 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
         return isArenaGraceActive(nowTick) ? (arenaGraceUntilTick - nowTick) : 0L;
     }
 
-    /**
-     * Grants arena entry grace only if the debounce window has elapsed, preventing border-bounce
-     * invulnerability exploits.
-     *
-     * @return true if grace was granted
-     */
     public boolean tryGrantArenaGrace(long nowTick, long graceTicks, long debounceTicks) {
         if (graceTicks <= 0L) return false;
         if (arenaGraceDebounceUntilTick != TagPolicy.NO_TAG_TICK && arenaGraceDebounceUntilTick > nowTick) {
@@ -176,14 +162,8 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
         this.arenaGraceUntilTick = TagPolicy.NO_TAG_TICK;
     }
 
-    /**
-     * True when the current tag originated solely from a forced arena engagement while the player's
-     * personal preference was Peace — ensures the tag never promotes them into global Combat.
-     */
     public boolean isTaggedInArenaOnly() { return taggedInArenaOnly; }
     public void setTaggedInArenaOnly(boolean v) { this.taggedInArenaOnly = v; }
-
-    // --- transient warm-up
 
     public boolean hasPendingMode() { return pendingModeAtTick != TagPolicy.NO_TAG_TICK; }
     public boolean isPendingModeCombat() { return pendingModeCombat; }
@@ -227,15 +207,10 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
 
     // --------------------------------------------------- offline freeze/thaw
 
-    /**
-     * Converts active deadlines into exact remaining tick counts at logout so offline time stops
-     * counting. Restored exactly once by {@link #thawForLogin(long, PolicySettings)}.
-     */
     public void freezeForLogout(long nowTick, boolean freezeTag, boolean freezeCooldowns, PolicySettings settings) {
         if (freezeTag && isTagged(nowTick)) {
             frozenTagRemainingTicks = getCombatTagRemainingTicks(nowTick);
             combatTagUntilTick = TagPolicy.NO_TAG_TICK;
-            // Keep tagExpiryNotified=false without firing expiry; the tag is paused, not expired.
         }
         if (freezeCooldowns && settings.cooldownTicks() > 0L) {
             CooldownState cd = resolveCooldown(nowTick, settings);
@@ -250,7 +225,6 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
         }
     }
 
-    /** Restores any frozen tag/cooldown remainders against {@code nowTick} once. */
     public boolean thawForLogin(long nowTick, PolicySettings settings) {
         boolean thawedTag = false;
         if (frozenTagRemainingTicks > 0L) {
@@ -313,12 +287,10 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
         arenaGraceDebounceUntilTick = StateMigration.sanitizeGraceDeadline(arenaGraceDebounceUntilTick, nowTick);
     }
 
-    /** Backward-compatible full copy (preserves tag). */
     public void copyFrom(CombatToggleData other) {
         copyFrom(other, false, false);
     }
 
-    /** Copies all state on clone, optionally clearing combat tag on death. */
     public void copyFrom(CombatToggleData other, boolean wasDeath, boolean clearTagOnDeath) {
         this.enabled = other.enabled;
         this.initialized = other.initialized;
@@ -354,7 +326,16 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
     // ------------------------------------------------------- serialization
 
     @Override
-    public CompoundTag serializeNBT() {
+    public CompoundTag serializeNBT(HolderLookup.Provider provider) {
+        return saveNbt();
+    }
+
+    @Override
+    public void deserializeNBT(HolderLookup.Provider provider, CompoundTag tag) {
+        loadNbt(tag);
+    }
+
+    public CompoundTag saveNbt() {
         CompoundTag tag = new CompoundTag();
         tag.putInt(KEY_SCHEMA, StateMigration.CURRENT_SCHEMA);
         tag.putBoolean(KEY_ENABLED, enabled);
@@ -377,8 +358,7 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
         return tag;
     }
 
-    @Override
-    public void deserializeNBT(CompoundTag tag) {
+    public void loadNbt(CompoundTag tag) {
         int schema = tag.contains(KEY_SCHEMA) ? tag.getInt(KEY_SCHEMA) : StateMigration.LEGACY_SCHEMA;
 
         enabled = tag.getBoolean(KEY_ENABLED);
@@ -426,8 +406,7 @@ public final class CombatToggleData implements INBTSerializable<CompoundTag> {
 
         if (schema > StateMigration.CURRENT_SCHEMA) {
             CombatToggle.LOGGER.warn(
-                    "Loaded Combat Toggle player data written by a newer schema (v{} > v{}). "
-                            + "Unknown fields are dropped on the next save; downgrade at your own risk.",
+                    "Loaded Combat Toggle player data written by a newer schema (v{} > v{}).",
                     schema, StateMigration.CURRENT_SCHEMA);
         }
     }

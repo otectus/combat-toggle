@@ -1,5 +1,6 @@
 package com.runecraft.combattoggle.server;
 
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -32,7 +33,7 @@ public final class TeamOwnershipData extends SavedData {
 
     public TeamOwnershipData() {}
 
-    private TeamOwnershipData(CompoundTag tag) {
+    private TeamOwnershipData(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = tag.getList(KEY_OWNED, Tag.TAG_STRING);
         for (int i = 0; i < list.size(); i++) {
             ownedTeams.add(list.getString(i));
@@ -42,7 +43,7 @@ public final class TeamOwnershipData extends SavedData {
     /** Loads or creates the record. Stored against the overworld, like other world-scoped data. */
     public static TeamOwnershipData get(MinecraftServer server) {
         return server.overworld().getDataStorage()
-                .computeIfAbsent(TeamOwnershipData::new, TeamOwnershipData::new, FILE_ID);
+                .computeIfAbsent(new SavedData.Factory<>(TeamOwnershipData::new, TeamOwnershipData::new), FILE_ID);
     }
 
     /** An immutable view of the team names this mod created. */
@@ -63,7 +64,7 @@ public final class TeamOwnershipData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag) {
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         for (String name : ownedTeams) {
             list.add(StringTag.valueOf(name));

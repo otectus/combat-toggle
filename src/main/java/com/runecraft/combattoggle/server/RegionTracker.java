@@ -17,7 +17,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.common.MinecraftForge;
+import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
@@ -230,7 +230,7 @@ public final class RegionTracker {
             notifyTransition(player, eff, prevKind, prevName, prevPolicy, grantedGrace, settings.arenaEntryGraceSeconds());
         }
 
-        MinecraftForge.EVENT_BUS.post(new CombatRegionChangedEvent(player, prevInfo, currInfo, eff.effectiveCombat()));
+        NeoForge.EVENT_BUS.post(new CombatRegionChangedEvent(player, prevInfo, currInfo, eff.effectiveCombat()));
         CombatStateService.sync(player);
     }
 

@@ -8,9 +8,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
@@ -166,7 +166,7 @@ public final class RegionManager {
         SELECTIONS.clear();
     }
 
-    @Mod.EventBusSubscriber(modid = MODID)
+    @EventBusSubscriber(modid = MODID)
     public static final class Lifecycle {
         @SubscribeEvent
         public static void onLevelLoad(LevelEvent.Load event) {

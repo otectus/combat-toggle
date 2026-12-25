@@ -7,9 +7,11 @@ import com.runecraft.combattoggle.data.CombatToggleData;
 import com.runecraft.combattoggle.policy.CooldownPolicy;
 import com.runecraft.combattoggle.policy.TagPolicy;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.neoforge.attachment.AttachmentHolder;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -20,18 +22,21 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Safe offline playerdata editor ({@code playerdata/<uuid>.dat}).
+ * Safe offline playerdata editor ({@code playerdata/<uuid>.dat}) for NeoForge 1.21.1.
  *
- * <p>Never creates arbitrary player files, refuses if the player is online, backs up the original
- * to {@code <uuid>.dat_ct_bak}, writes via a sibling temp file with atomic move, and preserves all
- * unrelated NBT and other mods' capabilities untouched.
+ * <p>Reads and writes NeoForge {@link AttachmentHolder#ATTACHMENTS_NBT_KEY} under
+ * {@code combattoggle:combat_toggle_data}, with legacy read fallback from Forge 1.20.1's
+ * {@code ForgeCaps/combattoggle:state} when inspecting upgraded worlds.
  */
 public final class OfflinePlayerEdits {
 
     private OfflinePlayerEdits() {}
 
-    private static final String FORGE_CAPS = "ForgeCaps";
-    private static final String CAP_KEY = CombatToggle.MODID + ":state";
+    private static final String ATTACHMENTS_KEY = AttachmentHolder.ATTACHMENTS_NBT_KEY;
+    private static final String ATTACHMENT_ID = CombatToggle.MODID + ":combat_toggle_data";
+    private static final String LEGACY_FORGE_CAPS = "ForgeCaps";
+    private static final String LEGACY_CAP_KEY = CombatToggle.MODID + ":state";
+
     private static final String BACKUP_SUFFIX = ".dat_ct_bak";
     private static final String TEMP_SUFFIX = ".dat_ct_tmp";
 
@@ -58,7 +63,7 @@ public final class OfflinePlayerEdits {
         if (!Files.isRegularFile(file)) return Result.fail(Outcome.NO_DATA);
 
         try {
-            CompoundTag root = NbtIo.readCompressed(file.toFile());
+            CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
             CombatToggleData data = readCapability(root);
 
             if (action == Action.GET) {
@@ -83,17 +88,23 @@ public final class OfflinePlayerEdits {
 
     public static CombatToggleData readCapability(CompoundTag root) {
         CombatToggleData data = new CombatToggleData();
-        CompoundTag caps = root.getCompound(FORGE_CAPS);
-        if (caps.contains(CAP_KEY)) {
-            data.deserializeNBT(caps.getCompound(CAP_KEY));
+        CompoundTag attachments = root.getCompound(ATTACHMENTS_KEY);
+        if (attachments.contains(ATTACHMENT_ID)) {
+            data.loadNbt(attachments.getCompound(ATTACHMENT_ID));
+        } else {
+            // Fallback read for worlds upgraded from Forge 1.20.1
+            CompoundTag legacyCaps = root.getCompound(LEGACY_FORGE_CAPS);
+            if (legacyCaps.contains(LEGACY_CAP_KEY)) {
+                data.loadNbt(legacyCaps.getCompound(LEGACY_CAP_KEY));
+            }
         }
         return data;
     }
 
     public static void writeCapability(CompoundTag root, CombatToggleData data) {
-        CompoundTag caps = root.getCompound(FORGE_CAPS);
-        caps.put(CAP_KEY, data.serializeNBT());
-        root.put(FORGE_CAPS, caps);
+        CompoundTag attachments = root.getCompound(ATTACHMENTS_KEY);
+        attachments.put(ATTACHMENT_ID, data.saveNbt());
+        root.put(ATTACHMENTS_KEY, attachments);
     }
 
     public static String mutate(CombatToggleData data, Action action) {
@@ -134,7 +145,7 @@ public final class OfflinePlayerEdits {
         Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
 
         Path temp = file.resolveSibling(file.getFileName().toString().replace(".dat", "") + TEMP_SUFFIX);
-        NbtIo.writeCompressed(root, temp.toFile());
+        NbtIo.writeCompressed(root, temp);
         try {
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {

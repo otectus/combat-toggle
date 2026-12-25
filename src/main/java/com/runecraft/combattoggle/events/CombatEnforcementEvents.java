@@ -22,12 +22,12 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.entity.living.LivingAttackEvent;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
@@ -37,21 +37,21 @@ import java.util.UUID;
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Primary PvP damage enforcement wired to the single authoritative {@link CombatPolicyService}.
+ * Primary PvP damage enforcement on NeoForge 1.21.1 wired to {@link CombatPolicyService}:
  *
  * <ul>
- *   <li>{@link LivingAttackEvent} at {@code HIGH} (receiveCanceled=false): primary refusal before
- *       knockback, hurt animation, or advancements. Honors vanilla/upstream cancellations.</li>
- *   <li>{@link LivingAttackEvent} at {@code LOWEST} (receiveCanceled=false): runs ONLY for attacks
- *       that survived the entire attack-event chain; forfeits attacker's own respawn protection /
- *       arena entry grace and optionally tags on authorized shield-blocked attempts when
+ *   <li>{@link LivingIncomingDamageEvent} at {@code HIGH}: primary refusal before knockback,
+ *       hurt animation, or advancements. Honors vanilla/upstream cancellations.</li>
+ *   <li>{@link LivingIncomingDamageEvent} at {@code LOWEST} (non-canceled only): forfeits
+ *       attacker's respawn protection &amp; arena entry grace, and applies attempt tags when
  *       {@code tagOnAttemptedHit=true}.</li>
- *   <li>{@link LivingHurtEvent} at {@code LOWEST} (receiveCanceled=false): skips non-positive
- *       damage, cancels pending toggle warm-ups, acts as defence-in-depth, and commits tags,
- *       cooldowns, and force-combat once per authorized engagement.</li>
+ *   <li>{@link LivingDamageEvent.Pre} at {@code LOWEST}: defense-in-depth zeroing for any custom
+ *       damage path that reached damage calculation.</li>
+ *   <li>{@link LivingDamageEvent.Post} at {@code LOWEST}: skips non-positive final damage, cancels
+ *       pending toggle warm-ups, and commits PvP tag/cooldown/force-combat once.</li>
  * </ul>
  */
-@Mod.EventBusSubscriber(modid = MODID)
+@EventBusSubscriber(modid = MODID)
 public final class CombatEnforcementEvents {
 
     private static final long FEEDBACK_THROTTLE_TICKS = 100L;
@@ -71,10 +71,8 @@ public final class CombatEnforcementEvents {
         lastVictimNoticeTick.clear();
     }
 
-    // ------------------------------------------------------------- primary refusal
-
     @SubscribeEvent(priority = EventPriority.HIGH)
-    public static void onLivingAttack(LivingAttackEvent event) {
+    public static void onIncomingDamageRefusal(LivingIncomingDamageEvent event) {
         LivingEntity victimEntity = event.getEntity();
         if (!(victimEntity.level() instanceof ServerLevel level)) return;
 
@@ -95,10 +93,9 @@ public final class CombatEnforcementEvents {
         }
     }
 
-    // ---------------------------------------- post-chain authorized attempt hook
-
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onLivingAttackAuthorized(LivingAttackEvent event) {
+    public static void onIncomingDamageAuthorized(LivingIncomingDamageEvent event) {
+        if (event.isCanceled() || event.getAmount() <= 0.0F) return;
         LivingEntity victimEntity = event.getEntity();
         if (!(victimEntity.level() instanceof ServerLevel level)) return;
 
@@ -118,7 +115,6 @@ public final class CombatEnforcementEvents {
         ServerPlayer attacker = attackerAttr.online();
         ServerPlayer victim = victimAttr.online();
 
-        // Attacking anyone forfeits your own respawn protection and arena entry grace immediately.
         if (attacker != null) {
             CombatToggleData.find(attacker).ifPresent(aData -> {
                 boolean changed = false;
@@ -136,23 +132,42 @@ public final class CombatEnforcementEvents {
             });
         }
 
-        // Optional tag-on-attempted-hit (shield blocks still tag, third-party cancellations do NOT).
         if (settings.tagOnAttemptedHit() && attacker != null) {
             CombatStateService.applyPvpInteraction(attacker, victim, decision, nowTick, false);
         }
     }
 
-    // --------------------------------------------------- tagging and forcing
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onDamagePre(LivingDamageEvent.Pre event) {
+        if (event.getNewDamage() <= 0.0F) return;
+        LivingEntity victimEntity = event.getEntity();
+        if (!(victimEntity.level() instanceof ServerLevel level)) return;
+
+        ServerSettings settings = CTConfig.server();
+        DamageAttribution.Attribution victimAttr = DamageAttribution.resolveProtectedVictim(
+                level.getServer(), victimEntity, settings.protectPeacePlayersPets(), settings.protectOfflineOwnersPets());
+        if (!victimAttr.isPlayer()) return;
+
+        DamageAttribution.Attribution attackerAttr = DamageAttribution.resolve(level.getServer(), event.getSource());
+        boolean indirect = !(victimEntity instanceof ServerPlayer);
+        CombatDecision decision = CombatPolicyService.evaluateAttributed(
+                level.getServer(), level, attackerAttr, victimAttr, victimEntity, indirect, event.getSource());
+
+        if (decision.isDenied()) {
+            event.setNewDamage(0.0F);
+            clearOwnedMobAggro(event.getSource(), victimAttr.playerId());
+            reportDenied(attackerAttr.online(), victimAttr.online(), victimEntity, decision, event.getSource());
+        }
+    }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onLivingHurt(LivingHurtEvent event) {
-        if (event.getAmount() <= 0.0F) return;
+    public static void onDamagePost(LivingDamageEvent.Post event) {
+        if (event.getNewDamage() <= 0.0F) return;
         LivingEntity victimEntity = event.getEntity();
         if (!(victimEntity.level() instanceof ServerLevel level)) return;
 
         ServerSettings settings = CTConfig.server();
 
-        // Any real positive damage aborts a pending toggle warm-up on either side.
         if (settings.toggleWarmupTicks() > 0L) {
             cancelWarmupOnDamage(level, victimEntity, event.getSource());
         }
@@ -165,13 +180,6 @@ public final class CombatEnforcementEvents {
         boolean indirect = !(victimEntity instanceof ServerPlayer);
         CombatDecision decision = CombatPolicyService.evaluateAttributed(
                 level.getServer(), level, attackerAttr, victimAttr, victimEntity, indirect, event.getSource());
-
-        if (decision.isDenied()) {
-            event.setCanceled(true);
-            clearOwnedMobAggro(event.getSource(), victimAttr.playerId());
-            reportDenied(attackerAttr.online(), victimAttr.online(), victimEntity, decision, event.getSource());
-            return;
-        }
 
         if (!decision.isAllowed()) {
             if (!attackerAttr.isPlayer() && victimEntity instanceof ServerPlayer
@@ -196,15 +204,12 @@ public final class CombatEnforcementEvents {
             CombatToggle.LOGGER.debug("PvP allowed: {} -> {} ({} damage, indirect={})",
                     attacker.getScoreboardName(),
                     victim != null ? victim.getScoreboardName() : victimAttr.playerId(),
-                    event.getAmount(), indirect);
+                    event.getNewDamage(), indirect);
         }
 
         CombatStateService.applyPvpInteraction(attacker, victim, decision, GameClock.now(level.getServer()), true);
     }
 
-    // ------------------------------------------------------------- reporting
-
-    /** Shared denial reporter for melee/projectile hooks and indirect gates (potions, hooks, explosions). */
     public static void reportDenied(@Nullable ServerPlayer attacker,
                                     @Nullable ServerPlayer victim,
                                     Entity directVictim,
@@ -216,7 +221,7 @@ public final class CombatEnforcementEvents {
             CombatMetrics.pvpBlockedByMode();
         }
 
-        MinecraftForge.EVENT_BUS.post(new PvpBlockedEvent(attacker, victim, directVictim, decision));
+        NeoForge.EVENT_BUS.post(new PvpBlockedEvent(attacker, victim, directVictim, decision));
 
         if (attacker != null) {
             Component msg = denialMessage(decision, victim, source);

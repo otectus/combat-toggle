@@ -11,9 +11,9 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
-import net.minecraftforge.common.ForgeConfigSpec;
-import net.minecraftforge.fml.ModLoadingContext;
-import net.minecraftforge.fml.config.ModConfig;
+import net.neoforged.neoforge.common.ModConfigSpec;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.config.ModConfig;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -31,119 +31,119 @@ import java.util.Set;
  */
 public final class CTConfig {
 
-    public static final ForgeConfigSpec SERVER_SPEC;
-    public static final ForgeConfigSpec CLIENT_SPEC;
+    public static final ModConfigSpec SERVER_SPEC;
+    public static final ModConfigSpec CLIENT_SPEC;
 
     // ------------------------------------------------------------- server spec (2.0.0 preserved)
 
-    public static final ForgeConfigSpec.IntValue cooldownSeconds;
-    public static final ForgeConfigSpec.IntValue combatTagSeconds;
-    public static final ForgeConfigSpec.IntValue combatTagSecondsAttacker;
-    public static final ForgeConfigSpec.IntValue combatTagSecondsVictim;
+    public static final ModConfigSpec.IntValue cooldownSeconds;
+    public static final ModConfigSpec.IntValue combatTagSeconds;
+    public static final ModConfigSpec.IntValue combatTagSecondsAttacker;
+    public static final ModConfigSpec.IntValue combatTagSecondsVictim;
 
-    public static final ForgeConfigSpec.BooleanValue requireBothCombatEnabled;
-    public static final ForgeConfigSpec.BooleanValue forceCombatWhileTagged;
-    public static final ForgeConfigSpec.BooleanValue allowToggleWhileTagged;
-    public static final ForgeConfigSpec.BooleanValue allowAdminBypassCooldown;
-    public static final ForgeConfigSpec.BooleanValue allowAdminBypassTag;
-    public static final ForgeConfigSpec.BooleanValue restoreModeAfterTag;
-    public static final ForgeConfigSpec.BooleanValue defaultCombatMode;
-    public static final ForgeConfigSpec.BooleanValue resetModeOnJoin;
+    public static final ModConfigSpec.BooleanValue requireBothCombatEnabled;
+    public static final ModConfigSpec.BooleanValue forceCombatWhileTagged;
+    public static final ModConfigSpec.BooleanValue allowToggleWhileTagged;
+    public static final ModConfigSpec.BooleanValue allowAdminBypassCooldown;
+    public static final ModConfigSpec.BooleanValue allowAdminBypassTag;
+    public static final ModConfigSpec.BooleanValue restoreModeAfterTag;
+    public static final ModConfigSpec.BooleanValue defaultCombatMode;
+    public static final ModConfigSpec.BooleanValue resetModeOnJoin;
 
-    public static final ForgeConfigSpec.BooleanValue cooldownTriggersOnToggle;
-    public static final ForgeConfigSpec.BooleanValue cooldownTriggersOnPvp;
-    public static final ForgeConfigSpec.BooleanValue cooldownAppliesToVictim;
-    public static final ForgeConfigSpec.BooleanValue tagVictimOnlyIfInCombat;
-    public static final ForgeConfigSpec.EnumValue<CooldownScope> cooldownScope;
+    public static final ModConfigSpec.BooleanValue cooldownTriggersOnToggle;
+    public static final ModConfigSpec.BooleanValue cooldownTriggersOnPvp;
+    public static final ModConfigSpec.BooleanValue cooldownAppliesToVictim;
+    public static final ModConfigSpec.BooleanValue tagVictimOnlyIfInCombat;
+    public static final ModConfigSpec.EnumValue<CooldownScope> cooldownScope;
 
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> blockedDamageTypes;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> blockedDamageTypes;
 
     // ------------------------------------------------------------- administration & access
 
-    public static final ForgeConfigSpec.IntValue adminPermissionLevel;
-    public static final ForgeConfigSpec.EnumValue<ToggleAccessPolicy> toggleAccessPolicy;
-    public static final ForgeConfigSpec.BooleanValue enableShortCommandAliases;
-    public static final ForgeConfigSpec.BooleanValue announceAdminActionsToTarget;
-    public static final ForgeConfigSpec.BooleanValue sendWelcomeMessage;
-    public static final ForgeConfigSpec.BooleanValue playToggleSounds;
-    public static final ForgeConfigSpec.BooleanValue auditLog;
-    public static final ForgeConfigSpec.IntValue toggleWarmupSeconds;
-    public static final ForgeConfigSpec.IntValue toggleCommandRateLimitMs;
+    public static final ModConfigSpec.IntValue adminPermissionLevel;
+    public static final ModConfigSpec.EnumValue<ToggleAccessPolicy> toggleAccessPolicy;
+    public static final ModConfigSpec.BooleanValue enableShortCommandAliases;
+    public static final ModConfigSpec.BooleanValue announceAdminActionsToTarget;
+    public static final ModConfigSpec.BooleanValue sendWelcomeMessage;
+    public static final ModConfigSpec.BooleanValue playToggleSounds;
+    public static final ModConfigSpec.BooleanValue auditLog;
+    public static final ModConfigSpec.IntValue toggleWarmupSeconds;
+    public static final ModConfigSpec.IntValue toggleCommandRateLimitMs;
 
     // ------------------------------------------------------------- zoning & arenas
 
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> enabledDimensions;
-    public static final ForgeConfigSpec.IntValue spawnSafeRadius;
-    public static final ForgeConfigSpec.BooleanValue arenaOnlyWorld;
-    public static final ForgeConfigSpec.BooleanValue allowCrossBorderArenaPvp;
-    public static final ForgeConfigSpec.IntValue arenaEntryGraceSeconds;
-    public static final ForgeConfigSpec.IntValue arenaEntryGraceCooldownSeconds;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> enabledDimensions;
+    public static final ModConfigSpec.IntValue spawnSafeRadius;
+    public static final ModConfigSpec.BooleanValue arenaOnlyWorld;
+    public static final ModConfigSpec.BooleanValue allowCrossBorderArenaPvp;
+    public static final ModConfigSpec.IntValue arenaEntryGraceSeconds;
+    public static final ModConfigSpec.IntValue arenaEntryGraceCooldownSeconds;
 
     // ------------------------------------------------------------- groups & teams
 
-    public static final ForgeConfigSpec.BooleanValue groupFriendlyFireEnabled;
-    public static final ForgeConfigSpec.EnumValue<GroupModePolicy> groupModePolicy;
-    public static final ForgeConfigSpec.BooleanValue allowGroupLeadersToggleGroupMode;
-    public static final ForgeConfigSpec.BooleanValue enableVanillaTeamGroups;
-    public static final ForgeConfigSpec.BooleanValue enableFtbTeamsIntegration;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> groupProviderOrder;
+    public static final ModConfigSpec.BooleanValue groupFriendlyFireEnabled;
+    public static final ModConfigSpec.EnumValue<GroupModePolicy> groupModePolicy;
+    public static final ModConfigSpec.BooleanValue allowGroupLeadersToggleGroupMode;
+    public static final ModConfigSpec.BooleanValue enableVanillaTeamGroups;
+    public static final ModConfigSpec.BooleanValue enableFtbTeamsIntegration;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> groupProviderOrder;
 
     // ------------------------------------------------------------- pets, indirect & anti-cheese
 
-    public static final ForgeConfigSpec.BooleanValue protectPeacePlayersPets;
-    public static final ForgeConfigSpec.BooleanValue protectOfflineOwnersPets;
-    public static final ForgeConfigSpec.BooleanValue suppressPetPvpTargeting;
-    public static final ForgeConfigSpec.BooleanValue gatePotionsAndHooks;
-    public static final ForgeConfigSpec.BooleanValue blockUnattributedExplosionsNearPeace;
-    public static final ForgeConfigSpec.BooleanValue tagOnAttemptedHit;
+    public static final ModConfigSpec.BooleanValue protectPeacePlayersPets;
+    public static final ModConfigSpec.BooleanValue protectOfflineOwnersPets;
+    public static final ModConfigSpec.BooleanValue suppressPetPvpTargeting;
+    public static final ModConfigSpec.BooleanValue gatePotionsAndHooks;
+    public static final ModConfigSpec.BooleanValue blockUnattributedExplosionsNearPeace;
+    public static final ModConfigSpec.BooleanValue tagOnAttemptedHit;
 
     // ------------------------------------------------------------- combat logging & escape
 
-    public static final ForgeConfigSpec.EnumValue<CombatLogAction> combatLogAction;
-    public static final ForgeConfigSpec.BooleanValue freezeCooldownOffline;
-    public static final ForgeConfigSpec.BooleanValue announceCombatLog;
-    public static final ForgeConfigSpec.DoubleValue combatLogBodyHealthMultiplier;
-    public static final ForgeConfigSpec.IntValue combatLogBodyDurationSeconds;
-    public static final ForgeConfigSpec.BooleanValue clearTagOnDeath;
-    public static final ForgeConfigSpec.IntValue respawnProtectionSeconds;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> taggedBlockedCommands;
-    public static final ForgeConfigSpec.BooleanValue taggedBlockEnderTeleport;
-    public static final ForgeConfigSpec.BooleanValue taggedBlockPortals;
-    public static final ForgeConfigSpec.BooleanValue taggedBlockElytra;
-    public static final ForgeConfigSpec.BooleanValue taggedBlockRiptide;
+    public static final ModConfigSpec.EnumValue<CombatLogAction> combatLogAction;
+    public static final ModConfigSpec.BooleanValue freezeCooldownOffline;
+    public static final ModConfigSpec.BooleanValue announceCombatLog;
+    public static final ModConfigSpec.DoubleValue combatLogBodyHealthMultiplier;
+    public static final ModConfigSpec.IntValue combatLogBodyDurationSeconds;
+    public static final ModConfigSpec.BooleanValue clearTagOnDeath;
+    public static final ModConfigSpec.IntValue respawnProtectionSeconds;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> taggedBlockedCommands;
+    public static final ModConfigSpec.BooleanValue taggedBlockEnderTeleport;
+    public static final ModConfigSpec.BooleanValue taggedBlockPortals;
+    public static final ModConfigSpec.BooleanValue taggedBlockElytra;
+    public static final ModConfigSpec.BooleanValue taggedBlockRiptide;
 
     // ------------------------------------------------------------- vanilla feedback & notice
 
-    public static final ForgeConfigSpec.BooleanValue useActionBarTimers;
-    public static final ForgeConfigSpec.BooleanValue useTitleOnModeChange;
-    public static final ForgeConfigSpec.BooleanValue useBossBarTimer;
-    public static final ForgeConfigSpec.BooleanValue notifyVictimOnBlockedPvp;
-    public static final ForgeConfigSpec.EnumValue<ClientModNotice> clientModNotice;
-    public static final ForgeConfigSpec.IntValue clientModNoticeDelayTicks;
-    public static final ForgeConfigSpec.ConfigValue<String> clientModDownloadUrl;
+    public static final ModConfigSpec.BooleanValue useActionBarTimers;
+    public static final ModConfigSpec.BooleanValue useTitleOnModeChange;
+    public static final ModConfigSpec.BooleanValue useBossBarTimer;
+    public static final ModConfigSpec.BooleanValue notifyVictimOnBlockedPvp;
+    public static final ModConfigSpec.EnumValue<ClientModNotice> clientModNotice;
+    public static final ModConfigSpec.IntValue clientModNoticeDelayTicks;
+    public static final ModConfigSpec.ConfigValue<String> clientModDownloadUrl;
 
     // ------------------------------------------------------------- nameplate
 
-    public static final ForgeConfigSpec.BooleanValue useEmojiPrefixes;
-    public static final ForgeConfigSpec.ConfigValue<String> combatEmoji;
-    public static final ForgeConfigSpec.ConfigValue<String> peaceEmoji;
-    public static final ForgeConfigSpec.BooleanValue useNameplateColors;
-    public static final ForgeConfigSpec.BooleanValue useScoreboardTeams;
-    public static final ForgeConfigSpec.EnumValue<TeamConflictPolicy> teamConflictPolicy;
-    public static final ForgeConfigSpec.ConfigValue<String> combatTeamName;
-    public static final ForgeConfigSpec.ConfigValue<String> peaceTeamName;
+    public static final ModConfigSpec.BooleanValue useEmojiPrefixes;
+    public static final ModConfigSpec.ConfigValue<String> combatEmoji;
+    public static final ModConfigSpec.ConfigValue<String> peaceEmoji;
+    public static final ModConfigSpec.BooleanValue useNameplateColors;
+    public static final ModConfigSpec.BooleanValue useScoreboardTeams;
+    public static final ModConfigSpec.EnumValue<TeamConflictPolicy> teamConflictPolicy;
+    public static final ModConfigSpec.ConfigValue<String> combatTeamName;
+    public static final ModConfigSpec.ConfigValue<String> peaceTeamName;
 
     // ------------------------------------------------------------- client spec
 
-    public static final ForgeConfigSpec.BooleanValue showHud;
-    public static final ForgeConfigSpec.BooleanValue showHudTimers;
-    public static final ForgeConfigSpec.BooleanValue showInformationalCooldown;
-    public static final ForgeConfigSpec.BooleanValue compactHud;
-    public static final ForgeConfigSpec.EnumValue<HudAnchor> hudAnchor;
-    public static final ForgeConfigSpec.IntValue hudXOffset;
-    public static final ForgeConfigSpec.IntValue hudYOffset;
-    public static final ForgeConfigSpec.IntValue hudOpacityPercent;
-    public static final ForgeConfigSpec.BooleanValue showRegionAndPolicyStatus;
+    public static final ModConfigSpec.BooleanValue showHud;
+    public static final ModConfigSpec.BooleanValue showHudTimers;
+    public static final ModConfigSpec.BooleanValue showInformationalCooldown;
+    public static final ModConfigSpec.BooleanValue compactHud;
+    public static final ModConfigSpec.EnumValue<HudAnchor> hudAnchor;
+    public static final ModConfigSpec.IntValue hudXOffset;
+    public static final ModConfigSpec.IntValue hudYOffset;
+    public static final ModConfigSpec.IntValue hudOpacityPercent;
+    public static final ModConfigSpec.BooleanValue showRegionAndPolicyStatus;
 
     /** Horizontal HUD alignment. */
     public enum HudAnchor { LEFT, CENTER, RIGHT }
@@ -166,7 +166,7 @@ public final class CTConfig {
     }
 
     static {
-        ForgeConfigSpec.Builder sb = new ForgeConfigSpec.Builder();
+        ModConfigSpec.Builder sb = new ModConfigSpec.Builder();
 
         sb.comment("Combat Toggle server configuration").push("server");
 
@@ -542,7 +542,7 @@ public final class CTConfig {
         SERVER_SPEC = sb.build();
 
         // ------------------------------------------------------------- client
-        ForgeConfigSpec.Builder cb = new ForgeConfigSpec.Builder();
+        ModConfigSpec.Builder cb = new ModConfigSpec.Builder();
         cb.comment("Combat Toggle client configuration").push("client");
 
         showHud = cb
@@ -586,9 +586,9 @@ public final class CTConfig {
         CLIENT_SPEC = cb.build();
     }
 
-    public static void register() {
-        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, SERVER_SPEC, CombatToggle.MODID + "-server.toml");
-        ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, CLIENT_SPEC, CombatToggle.MODID + "-client.toml");
+    public static void register(ModContainer container) {
+        container.registerConfig(ModConfig.Type.SERVER, SERVER_SPEC, CombatToggle.MODID + "-server.toml");
+        container.registerConfig(ModConfig.Type.CLIENT, CLIENT_SPEC, CombatToggle.MODID + "-client.toml");
         CombatToggle.LOGGER.info("Combat Toggle config registered (server + client)");
     }
 

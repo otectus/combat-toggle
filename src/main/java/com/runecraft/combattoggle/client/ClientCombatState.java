@@ -3,19 +3,20 @@ package com.runecraft.combattoggle.client;
 import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.api.CooldownSource;
 import com.runecraft.combattoggle.network.C2SClientHelloPacket;
-import com.runecraft.combattoggle.network.PacketHandler;
 import com.runecraft.combattoggle.policy.EffectiveModeResult;
 import net.minecraft.Util;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.common.Mod;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 /**
- * Client-side mirror of authoritative server state, fed by {@code S2CSyncStatePacket}.
+ * Client-side mirror of authoritative server state on NeoForge 1.21.1.
  */
 public final class ClientCombatState {
 
@@ -94,19 +95,19 @@ public final class ClientCombatState {
     public static String getOverrideLabel() { return overrideLabel; }
     public static long getGraceUntilMs() { return graceUntilMs; }
 
-    @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
+    @EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
     public static final class Lifecycle {
         @SubscribeEvent
         public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn e) {
             ClientCombatState.reset();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.getConnection() == null || !mc.getConnection().hasChannel(C2SClientHelloPacket.TYPE)) {
+                return;
+            }
             String ver = ModList.get().getModContainerById(CombatToggle.MODID)
                     .map(c -> c.getModInfo().getVersion().toString())
                     .orElse("unknown");
-            try {
-                PacketHandler.sendToServer(new C2SClientHelloPacket(ver));
-            } catch (Exception ignored) {
-                // Connecting to a vanilla server without the channel: quietly skip hello.
-            }
+            PacketDistributor.sendToServer(new C2SClientHelloPacket(ver));
         }
 
         @SubscribeEvent

@@ -1,7 +1,7 @@
 package com.runecraft.combattoggle.api.events;
 
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 /**
  * Posted when a player's combat tag elapses naturally. Not cancelable.

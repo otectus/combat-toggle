@@ -3,7 +3,6 @@ build/
 .gradle/
 # NOTE: gradle/wrapper/gradle-wrapper.jar is intentionally NOT ignored. Gradle requires the
 # wrapper JAR to be version-controlled so a clean clone can bootstrap without a system Gradle.
-# See docs/BUILDING.md for its provenance and checksum.
 
 # IDE
 .vscode/
@@ -18,6 +17,10 @@ out/
 # Runtime
 run/
 runs/
+run-server/
+run-client/
+run-gametest/
+run-data/
 logs/
 crash-reports/
 
@@ -27,6 +30,7 @@ mcmodsrepo/
 # Tool artifacts
 .blackbox/
 .blackboxcli/
+.claude/
 
 # OS
 .DS_Store
