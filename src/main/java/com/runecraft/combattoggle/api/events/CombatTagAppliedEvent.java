@@ -1,26 +1,41 @@
 package com.runecraft.combattoggle.api.events;
 
-import net.minecraft.world.entity.player.Player;
+import com.runecraft.combattoggle.api.TagChangeResult;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 
 /**
- * Posted on the Forge event bus after a player is freshly combat-tagged or has an existing tag extended.
- * Not cancelable — the tag has already been applied.
+ * Posted after a player is freshly combat-tagged or has a running tag extended. Not cancelable —
+ * the tag is already applied by the time this fires.
  *
- * <p>External tooling (e.g. combat-log penalty mods) can subscribe to know exactly when a player became
- * tag-bound and how long the tag will last.
+ * <p>Posted only when the deadline actually moves. A tag request shorter than the tag already
+ * running is a no-op and posts nothing, so listeners can treat every event as a real change.
+ *
+ * <p>{@link #getDurationTicks()} is the duration that was <em>requested</em>;
+ * {@link #getDeadlineTick()} is the resulting absolute deadline. They differ whenever an existing
+ * tag was extended, so anything scheduling work at expiry should use the deadline.
  */
 public class CombatTagAppliedEvent extends PlayerEvent {
+
+    private final ServerPlayer serverPlayer;
     private final long durationTicks;
     private final long deadlineTick;
+    private final TagChangeResult.Outcome outcome;
 
-    public CombatTagAppliedEvent(Player player, long durationTicks, long deadlineTick) {
+    public CombatTagAppliedEvent(ServerPlayer player, long durationTicks, long deadlineTick,
+                                 TagChangeResult.Outcome outcome) {
         super(player);
+        this.serverPlayer = player;
         this.durationTicks = durationTicks;
         this.deadlineTick = deadlineTick;
+        this.outcome = outcome;
     }
 
-    /** Tag duration in ticks (50 ms per tick). */
+    public ServerPlayer getServerPlayer() {
+        return serverPlayer;
+    }
+
+    /** Requested tag duration in ticks (50 ms per tick). */
     public long getDurationTicks() {
         return durationTicks;
     }
@@ -28,5 +43,15 @@ public class CombatTagAppliedEvent extends PlayerEvent {
     /** Game-time tick at which the tag will expire. */
     public long getDeadlineTick() {
         return deadlineTick;
+    }
+
+    /** Whether this was a fresh tag or an extension of a running one. */
+    public TagChangeResult.Outcome getOutcome() {
+        return outcome;
+    }
+
+    /** True if the player was untagged immediately before this event. */
+    public boolean isFreshTag() {
+        return outcome == TagChangeResult.Outcome.APPLIED;
     }
 }

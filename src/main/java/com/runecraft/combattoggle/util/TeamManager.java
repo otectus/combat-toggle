@@ -2,154 +2,241 @@ package com.runecraft.combattoggle.util;
 
 import com.runecraft.combattoggle.CombatToggle;
 import com.runecraft.combattoggle.config.CTConfig;
+import com.runecraft.combattoggle.config.ServerSettings;
+import com.runecraft.combattoggle.config.TeamConflictPolicy;
+import com.runecraft.combattoggle.server.TeamOwnershipData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.config.ModConfigEvent;
 
-import static com.runecraft.combattoggle.CombatToggle.MODID;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /**
- * Manages scoreboard teams for visual Combat Toggle state indication.
- * Uses vanilla scoreboard teams to color player nameplates and add emoji prefixes:
- * - Combat mode: RED nameplate with ⚔ prefix (configurable)
- * - Peace mode: BLUE nameplate with ☕ prefix (configurable)
+ * Maintains the vanilla scoreboard teams used for nameplate colours and prefixes.
  *
- * <p>Team-name pair is snapshotted at config load and refreshed on reload (via
- * {@link Cache#onConfigLoadOrReload(ModConfigEvent)}) so {@code updatePlayerTeam} avoids re-reading the
- * config value on every login/respawn/toggle.
+ * <p>Two structural rules keep this from fighting other mods and from flooding clients.
+ *
+ * <p><b>Creation is separate from membership.</b> {@link #reconcile} creates and configures the
+ * teams, and runs only at server start, on a config reload, and on {@code /combattoggle resync}.
+ * {@link #updatePlayerTeam} does nothing but move a player, and does even that only when they are
+ * not already where they belong. Previously every login, respawn, toggle and admin command called
+ * four setters on each of the two teams; each vanilla {@code PlayerTeam} setter calls
+ * {@code ServerScoreboard#onTeamChanged}, which broadcasts the whole team to every client whether
+ * or not the value changed, so a single toggle sent eight redundant team packets to everyone
+ * online plus the membership packets that actually mattered.
+ *
+ * <p><b>Foreign teams are not taken over by default.</b> Vanilla team membership is exclusive —
+ * {@code Scoreboard#addPlayerToTeam} removes the player from their current team first — so the old
+ * code's "remove from CT teams only" guard did not preserve anything: the unconditional add that
+ * followed evicted players from factions, minigame, and permission teams anyway. What happens now
+ * is the operator's explicit choice, via {@code teamConflictPolicy}.
  */
 public final class TeamManager {
-    private static volatile String cachedCombatTeam = "ct_combat";
-    private static volatile String cachedPeaceTeam = "ct_peace";
 
-    private static String getCombatTeam() { return cachedCombatTeam; }
-    private static String getPeaceTeam() { return cachedPeaceTeam; }
+    /** Set false when a configured team name collides with a team this mod does not own. */
+    private static volatile boolean teamsUsable = true;
+
+    /** Players already reported as skipped for a foreign team, so the log says it once each. */
+    private static final Set<UUID> reportedConflicts = new HashSet<>();
 
     private TeamManager() {}
 
-    /** Snapshots the configured team-name pair when the config file is loaded or reloaded by Forge. */
-    @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD)
-    public static final class Cache {
-        @SubscribeEvent
-        public static void onConfigLoadOrReload(ModConfigEvent event) {
-            if (event.getConfig().getSpec() != CTConfig.SERVER_SPEC) return;
-            cachedCombatTeam = CTConfig.combatTeamName.get();
-            cachedPeaceTeam = CTConfig.peaceTeamName.get();
-        }
+    /** True if nameplate teams are currently usable: enabled, validly named, and not colliding. */
+    public static boolean active() {
+        return CTConfig.server().teamsActive() && teamsUsable;
     }
 
     /**
-     * Ensures both Combat Toggle teams exist on the scoreboard.
-     * Creates them if they don't exist, with proper formatting.
-     * Applies emoji prefixes and colors based on configuration.
+     * Brings the scoreboard in line with the current config, then re-applies membership for every
+     * online player.
+     *
+     * <p>Must run on the server thread. Safe to call repeatedly: it is idempotent, and a run that
+     * changes nothing sends no packets.
      */
-    public static void ensureTeamsExist(Scoreboard scoreboard) {
-        if (!CTConfig.useScoreboardTeams.get()) return;
+    public static void reconcile(MinecraftServer server) {
+        ServerSettings settings = CTConfig.server();
+        Scoreboard scoreboard = server.getScoreboard();
+        TeamOwnershipData ownership = TeamOwnershipData.get(server);
 
-        if (getCombatTeam().equals(getPeaceTeam())) {
-            CombatToggle.LOGGER.warn("Combat and peace team names are identical: '{}'. Scoreboard teams disabled to avoid confusion.", getCombatTeam());
+        reportedConflicts.clear();
+
+        if (!settings.teamsActive()) {
+            // Feature switched off, or the names are unusable. Either way, clean up after ourselves
+            // rather than leaving orphaned teams and stranded members behind.
+            removeOwnedTeams(scoreboard, ownership, ownership.owned());
+            teamsUsable = true;
             return;
         }
 
-        PlayerTeam combat = scoreboard.getPlayerTeam(getCombatTeam());
-        if (combat == null) {
-            combat = scoreboard.addPlayerTeam(getCombatTeam());
-        }
-        
-        // Apply color if enabled
-        if (CTConfig.useNameplateColors.get()) {
-            combat.setColor(ChatFormatting.RED);
-        } else {
-            combat.setColor(ChatFormatting.RESET);
-        }
-        
-        // Apply emoji prefix if enabled
-        if (CTConfig.useEmojiPrefixes.get()) {
-            String emoji = CTConfig.combatEmoji.get();
-            combat.setPlayerPrefix(Component.literal(emoji));
-        } else {
-            combat.setPlayerPrefix(Component.empty());
-        }
-        
-        combat.setAllowFriendlyFire(true);
-        combat.setSeeFriendlyInvisibles(false);
+        String combatName = settings.combatTeamName();
+        String peaceName = settings.peaceTeamName();
 
-        PlayerTeam peace = scoreboard.getPlayerTeam(getPeaceTeam());
-        if (peace == null) {
-            peace = scoreboard.addPlayerTeam(getPeaceTeam());
+        // Teams we created that are no longer configured -- typically the previous names after a
+        // rename. Their members must be released before the team is deleted.
+        List<String> orphans = new ArrayList<>();
+        for (String owned : ownership.owned()) {
+            if (!owned.equals(combatName) && !owned.equals(peaceName)) orphans.add(owned);
         }
-        
-        // Apply color if enabled
-        if (CTConfig.useNameplateColors.get()) {
-            peace.setColor(ChatFormatting.BLUE);
-        } else {
-            peace.setColor(ChatFormatting.RESET);
+        if (!orphans.isEmpty()) {
+            CombatToggle.LOGGER.info("Removing {} Combat Toggle scoreboard team(s) no longer in the config: {}",
+                    orphans.size(), orphans);
+            removeOwnedTeams(scoreboard, ownership, orphans);
         }
-        
-        // Apply emoji prefix if enabled
-        if (CTConfig.useEmojiPrefixes.get()) {
-            String emoji = CTConfig.peaceEmoji.get();
-            peace.setPlayerPrefix(Component.literal(emoji));
-        } else {
-            peace.setPlayerPrefix(Component.empty());
+
+        boolean combatOk = ensureTeam(scoreboard, ownership, combatName, ChatFormatting.RED,
+                settings.combatPrefix(), settings);
+        boolean peaceOk = ensureTeam(scoreboard, ownership, peaceName, ChatFormatting.BLUE,
+                settings.peacePrefix(), settings);
+
+        teamsUsable = combatOk && peaceOk;
+        if (!teamsUsable) {
+            CombatToggle.LOGGER.error(
+                    "Nameplate teams are disabled for this session. Rename combatTeamName/peaceTeamName to names "
+                            + "that are not already in use, then run /combattoggle resync.");
+            return;
         }
-        
-        peace.setAllowFriendlyFire(true);
-        peace.setSeeFriendlyInvisibles(false);
+
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            updatePlayerTeam(player, isCombat(player));
+        }
+    }
+
+    private static boolean isCombat(ServerPlayer player) {
+        return com.runecraft.combattoggle.server.CombatPolicyService.effectiveModeFor(player).effectiveCombat();
     }
 
     /**
-     * Assigns the player to the appropriate team based on combat state.
-     * Removes from previous team first to avoid conflicts.
-     * 
-     * @param player The player to assign
-     * @param combatEnabled true for combat team (red), false for peace team (blue)
+     * Creates the team if absent, or configures it if we own it.
+     *
+     * @return false if a team of that name exists and belongs to someone else
+     */
+    private static boolean ensureTeam(Scoreboard scoreboard, TeamOwnershipData ownership, String name,
+                                      ChatFormatting color, String prefix, ServerSettings settings) {
+        PlayerTeam team = scoreboard.getPlayerTeam(name);
+
+        if (team == null) {
+            team = scoreboard.addPlayerTeam(name);
+            ownership.markOwned(name);
+            CombatToggle.LOGGER.info("Created scoreboard team '{}' for Combat Toggle nameplates.", name);
+        } else if (!ownership.owns(name)) {
+            CombatToggle.LOGGER.error(
+                    "Scoreboard team '{}' already exists and was not created by Combat Toggle. Refusing to "
+                            + "repaint or take over another owner's team.", name);
+            return false;
+        }
+
+        configure(team, color, prefix, settings);
+        return true;
+    }
+
+    /**
+     * Applies the configured appearance, touching only values that actually differ.
+     *
+     * <p>Every setter here broadcasts the team to all clients, so comparing first is the difference
+     * between zero packets and four per team per call.
+     */
+    private static void configure(PlayerTeam team, ChatFormatting color, String prefix, ServerSettings settings) {
+        ChatFormatting targetColor = settings.useNameplateColors() ? color : ChatFormatting.RESET;
+        if (team.getColor() != targetColor) {
+            team.setColor(targetColor);
+        }
+
+        Component targetPrefix = settings.useEmojiPrefixes() ? Component.literal(prefix) : Component.empty();
+        if (!targetPrefix.equals(team.getPlayerPrefix())) {
+            team.setPlayerPrefix(targetPrefix);
+        }
+
+        // Combat Toggle's own rules decide who may hit whom; the team must not add a second,
+        // invisible layer of PvP gating on top.
+        if (!team.isAllowFriendlyFire()) {
+            team.setAllowFriendlyFire(true);
+        }
+        if (team.canSeeFriendlyInvisibles()) {
+            team.setSeeFriendlyInvisibles(false);
+        }
+    }
+
+    /**
+     * Puts a player on the team matching their mode, if that is possible and not already the case.
+     *
+     * <p>Cheap and idempotent: the common call, where the player is already on the right team,
+     * returns without sending anything.
      */
     public static void updatePlayerTeam(ServerPlayer player, boolean combatEnabled) {
-        if (!CTConfig.useScoreboardTeams.get()) {
+        ServerSettings settings = CTConfig.server();
+        Scoreboard scoreboard = player.getScoreboard();
+        String playerName = player.getScoreboardName();
+
+        if (!settings.teamsActive() || !teamsUsable) {
             removePlayerFromTeams(player);
             return;
         }
 
-        if (getCombatTeam().equals(getPeaceTeam())) {
+        String targetName = combatEnabled ? settings.combatTeamName() : settings.peaceTeamName();
+        PlayerTeam target = scoreboard.getPlayerTeam(targetName);
+        if (target == null) {
+            // reconcile() has not run yet, or it failed. Do not create teams from a per-player path.
             return;
         }
 
-        Scoreboard scoreboard = player.getScoreboard();
-        ensureTeamsExist(scoreboard);
+        PlayerTeam current = scoreboard.getPlayersTeam(playerName);
+        if (current == target) return;
 
-        String playerName = player.getScoreboardName();
-
-        // Remove from CT teams only (avoid disrupting other mods' teams)
-        PlayerTeam currentTeam = scoreboard.getPlayersTeam(playerName);
-        if (currentTeam != null && (getCombatTeam().equals(currentTeam.getName()) || getPeaceTeam().equals(currentTeam.getName()))) {
-            scoreboard.removePlayerFromTeam(playerName, currentTeam);
+        if (current != null && !isOwnedTeam(player.server, current.getName())) {
+            if (settings.teamConflictPolicy() == TeamConflictPolicy.PRESERVE_EXISTING) {
+                if (reportedConflicts.add(player.getUUID())) {
+                    CombatToggle.LOGGER.debug(
+                            "{} is on scoreboard team '{}', which Combat Toggle does not own, so no nameplate "
+                                    + "indicator is applied. Set teamConflictPolicy=OVERRIDE to take precedence.",
+                            playerName, current.getName());
+                }
+                return;
+            }
+            CombatToggle.LOGGER.debug("Moving {} from foreign team '{}' to '{}' (teamConflictPolicy=OVERRIDE)",
+                    playerName, current.getName(), targetName);
         }
 
-        // Assign to appropriate team
-        String targetTeamName = combatEnabled ? getCombatTeam() : getPeaceTeam();
-        PlayerTeam targetTeam = scoreboard.getPlayerTeam(targetTeamName);
-        if (targetTeam != null) {
-            scoreboard.addPlayerToTeam(playerName, targetTeam);
-            CombatToggle.LOGGER.debug("Assigned {} to team {}", playerName, targetTeamName);
-        }
+        scoreboard.addPlayerToTeam(playerName, target);
     }
 
-    /**
-     * Removes the player from Combat Toggle teams.
-     * Useful for cleanup or when another system needs to manage teams.
-     */
+    /** Removes a player from Combat Toggle's own teams, leaving any foreign team alone. */
     public static void removePlayerFromTeams(ServerPlayer player) {
         Scoreboard scoreboard = player.getScoreboard();
         String playerName = player.getScoreboardName();
-        PlayerTeam currentTeam = scoreboard.getPlayersTeam(playerName);
-        if (currentTeam != null && (getCombatTeam().equals(currentTeam.getName()) || getPeaceTeam().equals(currentTeam.getName()))) {
-            scoreboard.removePlayerFromTeam(playerName, currentTeam);
+        PlayerTeam current = scoreboard.getPlayersTeam(playerName);
+        if (current == null) return;
+        if (!isOwnedTeam(player.server, current.getName())) return;
+        scoreboard.removePlayerFromTeam(playerName, current);
+    }
+
+    private static boolean isOwnedTeam(MinecraftServer server, String teamName) {
+        return TeamOwnershipData.get(server).owns(teamName);
+    }
+
+    /** Empties and deletes the named teams, which must all be ones this mod created. */
+    private static void removeOwnedTeams(Scoreboard scoreboard, TeamOwnershipData ownership, Iterable<String> names) {
+        for (String name : names) {
+            PlayerTeam team = scoreboard.getPlayerTeam(name);
+            if (team != null) {
+                for (String member : List.copyOf(team.getPlayers())) {
+                    scoreboard.removePlayerFromTeam(member, team);
+                }
+                scoreboard.removePlayerTeam(team);
+            }
+            ownership.markNotOwned(name);
         }
+    }
+
+    /** Drops per-session diagnostics state. Called on server stop. */
+    public static void resetForServer() {
+        teamsUsable = true;
+        reportedConflicts.clear();
     }
 }

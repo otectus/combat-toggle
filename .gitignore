@@ -1,7 +1,9 @@
 # Gradle
 build/
 .gradle/
-gradle/wrapper/gradle-wrapper.jar
+# NOTE: gradle/wrapper/gradle-wrapper.jar is intentionally NOT ignored. Gradle requires the
+# wrapper JAR to be version-controlled so a clean clone can bootstrap without a system Gradle.
+# See docs/BUILDING.md for its provenance and checksum.
 
 # IDE
 .vscode/
@@ -15,6 +17,12 @@ out/
 
 # Runtime
 run/
+runs/
+logs/
+crash-reports/
+
+# Local publish target
+mcmodsrepo/
 
 # Tool artifacts
 .blackbox/

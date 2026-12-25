@@ -1,22 +1,30 @@
 package com.runecraft.combattoggle.api.events;
 
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 
 /**
- * Posted on the Forge event bus when a player logs out. Carries the remaining combat-tag duration so
- * external combat-log penalty mods can apply consistent enforcement (kill-on-disconnect, item-drop,
- * Discord webhook, etc.) without re-implementing the tag bookkeeping.
+ * Posted when a player disconnects, carrying the combat-tag time they still had. Not cancelable.
  *
- * <p>{@link #isCombatLog()} returns true when the player disconnected with active tag time remaining
- * — the canonical "combat log" signal.
+ * <p>Lets combat-log penalty mods (kill-on-disconnect, item drop, webhook notification) act on a
+ * consistent signal without re-implementing the tag bookkeeping. Posted before Combat Toggle clears
+ * its own per-player tracking, so the remainder is the real one.
+ *
+ * <p>{@link #isCombatLog()} is the canonical "combat log" condition.
  */
 public class CombatLoggedOutEvent extends PlayerEvent {
+
+    private final ServerPlayer serverPlayer;
     private final long tagRemainingTicks;
 
-    public CombatLoggedOutEvent(Player player, long tagRemainingTicks) {
+    public CombatLoggedOutEvent(ServerPlayer player, long tagRemainingTicks) {
         super(player);
+        this.serverPlayer = player;
         this.tagRemainingTicks = Math.max(0L, tagRemainingTicks);
+    }
+
+    public ServerPlayer getServerPlayer() {
+        return serverPlayer;
     }
 
     /** Ticks left on the player's combat tag at the moment of disconnect; 0 if not tagged. */
@@ -24,7 +32,7 @@ public class CombatLoggedOutEvent extends PlayerEvent {
         return tagRemainingTicks;
     }
 
-    /** Convenience: true iff the player disconnected mid-tag (the canonical combat-log condition). */
+    /** Convenience: true if the player disconnected mid-tag. */
     public boolean isCombatLog() {
         return tagRemainingTicks > 0;
     }

@@ -15,7 +15,10 @@ import static com.runecraft.combattoggle.CombatToggle.MODID;
 
 @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class ClientKeybinds {
+
     public static KeyMapping TOGGLE;
+
+    private ClientKeybinds() {}
 
     @SubscribeEvent
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
@@ -24,18 +27,36 @@ public final class ClientKeybinds {
     }
 }
 
-// Separate subscriber for ticks on FORGE bus
+/** Forge-bus tick subscriber that turns key presses into toggle requests. */
 @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
 final class ClientKeybindTick {
+
+    private ClientKeybindTick() {}
+
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (ClientKeybinds.TOGGLE == null) return;
-        // Don't send toggle requests while the player is in chat, an inventory, an advancement screen,
-        // or any other GUI — vanilla pattern for keybinds that affect the world.
-        if (Minecraft.getInstance().screen != null) return;
 
+        Minecraft mc = Minecraft.getInstance();
+
+        // Presses recorded while a screen is open, or before the world is ready, must be discarded
+        // rather than left queued. Returning early without draining meant a V typed into chat or an
+        // inventory stayed in the buffer and fired the moment the screen closed, toggling the
+        // player's mode from an input they never aimed at the world.
+        boolean acceptInput = mc.screen == null
+                && mc.player != null
+                && mc.level != null
+                && mc.getConnection() != null;
+
+        boolean requested = false;
         while (ClientKeybinds.TOGGLE.consumeClick()) {
+            if (acceptInput) requested = true;
+        }
+
+        // At most one request per tick regardless of how many presses were buffered. The server
+        // rate-limits anyway; sending the burst would only get it dropped and waste the allowance.
+        if (requested) {
             PacketHandler.sendToServer(new C2SRequestTogglePacket());
         }
     }
