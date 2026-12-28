@@ -1,118 +1,188 @@
 # Commands
 
-Combat Toggle's command suite differs between **1.20.1 Forge** (where players toggle with the <kbd>V</kbd> keybind) and **1.19.2 Forge** (which supports vanilla clients via `/ct`, `/combat`, `/peace`, plus region and offline-player management).
+As of **Combat Toggle 2.1.0**, **Forge 1.19.2**, **Forge 1.20.1**, and **NeoForge 1.21.1** all
+share the full canonical `/combattoggle` command suite, optional short aliases (`/ct`, `/combat`,
+`/peace`), multi-target player selectors, granular `PermissionAPI` nodes (LuckPerms / FTB Ranks
+compatible out of the box), vanilla-client region/arena tools, group management, live reloads,
+and atomic offline playerdata editing.
+
+![Combat Toggle screenshot showing resync reload chat in Minecraft](/screenshots/docs/combat-toggle/combattoggle-resync-reload-chat.webp "Admin commands such as /combattoggle resync and /combattoggle reload apply config and scoreboard updates live.")
 
 ---
 
-## 1.20.1 Forge commands
+## Player commands (all 3 platforms)
 
-On **1.20.1**, all commands live under `/combattoggle` and target **online** players only (`EntityArgument.player()`). Players toggle their own mode using the <kbd>V</kbd> keybind rather than a chat command.
+Every self-toggle command is governed by `toggleAccessPolicy` (`SELF_SERVICE`, `PERMISSION_GATED`,
+or `ADMIN_ONLY`), re-checked inside execution alongside the matching permission node so stale
+command trees or keybinds can never bypass server policy.
 
-### Player commands (1.20.1)
-
-Available to every player (permission level `0`):
-
-| Command | Effect |
-|---|---|
-| `/combattoggle` | Shows the same permission-filtered command help as `/combattoggle help`. |
-| `/combattoggle help` | Lists commands available to your permission level. |
-| `/combattoggle status` | Displays your current mode, remaining combat tag (if active), and any cooldown that actually restricts your next toggle. |
-
-### Admin commands (1.20.1)
-
-Require permission level `adminPermissionLevel` (default `2`, configurable `0`–`4` in `combattoggle-server.toml`), checked per invocation so reloads apply immediately:
-
-| Command | Arguments | Effect |
-|---|---|---|
-| `/combattoggle get <player>` | `<player>`: online player | Shows mode, combat-tag status/remaining time, effective blocking cooldown (or informational cooldown), cooldown source, and whether `forceCombatWhileTagged` currently applies. |
-| `/combattoggle set <player> <combat\|peace> [bypass]` | `<player>`: online player; `combat\|peace`; `[bypass]`: `true\|false` (default `false`) | Sets a player's mode. Setting a mode they already hold reports `UNCHANGED` (no event, no cooldown, no team churn). See [What `bypass=true` does](#what-bypasstrue-does-1201) below. |
-| `/combattoggle resetcooldown <player>` | `<player>`: online player | Clears both `last_toggle_tick` and `last_pvp_tick` back to the "never" sentinel and resyncs the client. Reports if nothing was active. |
-| `/combattoggle tag <player> [seconds]` | `<player>`: online player; `[seconds]`: `1`–`3600` (defaults to `combatTagSeconds`) | Applies or extends a combat tag (`now + duration`). If the existing tag already ends later, reports `UNCHANGED` rather than shortening it. Forces Combat mode if `forceCombatWhileTagged = true`. Fails if `seconds` is omitted while `combatTagSeconds = 0`. |
-| `/combattoggle untag <player>` | `<player>`: online player | Clears a player's combat tag **without** firing the expiry message, `CombatTagExpiredEvent`, or `restoreModeAfterTag`. |
-| `/combattoggle resync` | — | Reconciles scoreboard teams from the current config and resyncs HUD state for every online player. |
-| `/combattoggle reload` | — | Deprecated alias for `resync` (prints a deprecation message reminding operators that Forge reloads `.toml` files automatically on disk change). |
-| `/combattoggle debug <player>` | `<player>`: online player | Prints an unlocalised diagnostic dump: schema version, world game time, mode/init flags, raw tag/tracker deadlines, force/restore state, cooldown ticks, effective policy flags, team state, and `CombatMetrics` counters. |
-
-#### What `bypass=true` does (1.20.1)
-
-Supplying `true` for `[bypass]` on `/combattoggle set` does two specific things:
-
-1. **Skips the cooldown gate** — only if `allowAdminBypassCooldown = true` in `combattoggle-server.toml`.
-2. **Skips the tagged-player gate** — and when it uses this to switch a tagged player to **Peace**, it **atomically clears their combat tag** after `CombatToggleStateChangeEvent` succeeds so the next PvP hit, respawn, or login cannot force them right back into Combat.
-
-`bypass=true` never overrides another mod cancelling `CombatToggleStateChangeEvent`.
-
----
-
-## 1.19.2 Forge commands
-
-On **1.19.2**, Combat Toggle registers root toggle commands for vanilla-client compatibility, supports multi-target selectors (`EntityArgument.players()`, e.g., `@a[distance=..50]`) for most admin actions, and integrates with Forge's `PermissionAPI` (supporting LuckPerms / FTB Ranks out of the box).
-
-### Player commands (1.19.2)
-
-| Command | Permission node | Vanilla fallback | Effect |
-|---|---|---|---|
-| `/ct` | `combattoggle.toggle` | Level `0` (all) | Toggles between Peace and Combat mode (or cancels a pending warm-up if toggling back). |
-| `/combat` | `combattoggle.toggle` | Level `0` (all) | Explicitly sets your mode to Combat. |
-| `/peace` | `combattoggle.toggle` | Level `0` (all) | Explicitly sets your mode to Peace. |
-| `/combattoggle toggle` | `combattoggle.toggle` | Level `0` (all) | Alias of `/ct`. |
-| `/combattoggle status` | `combattoggle.status` | Level `0` (all) | Shows mode, combat tag, blocking cooldown, pending warm-up, and respawn protection remaining. |
-| `/combattoggle client` | `combattoggle.client` | Level `0` (all) | Shows your installed client-mod version or prints the optional client-mod info and download link. |
-| `/combattoggle help` | — | Level `0` (all) | Clickable command list (`RUN_COMMAND` / `SUGGEST_COMMAND`), hiding admin lines unless the caller passes `combattoggle.admin.set`. |
+| Command | Permission node | Default fallback | Platforms | Effect |
+|---|---|---|---|---|
+| `/ct` | `combattoggle.toggle` | Follows `toggleAccessPolicy` | All 3 *(when `enableShortCommandAliases = true`)* | Toggles between Peace and Combat mode (or cancels a pending warm-up if toggling back). |
+| `/combat` | `combattoggle.toggle` + `combattoggle.self_set` *(1.20.1/1.21.1)* or `combattoggle.self.set` *(1.19.2)* | Follows `toggleAccessPolicy` | All 3 *(when `enableShortCommandAliases = true`)* | Explicitly sets your saved mode to Combat. |
+| `/peace` | Same as `/combat` | Follows `toggleAccessPolicy` | All 3 *(when `enableShortCommandAliases = true`)* | Explicitly sets your saved mode to Peace. |
+| `/combattoggle toggle` | `combattoggle.toggle` | Follows `toggleAccessPolicy` | All 3 | Canonical alias of `/ct`. |
+| `/combattoggle combat` | Same as `/combat` | Follows `toggleAccessPolicy` | All 3 | Canonical alias of `/combat`. |
+| `/combattoggle peace` | Same as `/peace` | Follows `toggleAccessPolicy` | All 3 | Canonical alias of `/peace`. |
+| `/combattoggle status` | `combattoggle.status` | All players (`0`) | All 3 | Shows saved & effective mode, active region/group override, self-toggle lock, groups, combat tag, blocking cooldown, pending warm-up, respawn protection, and arena entry grace. |
+| `/combattoggle group status` | `combattoggle.status` | All players (`0`) | Forge 1.20.1 & NeoForge 1.21.1 | Lists your active groups, friendly-fire status, and group policy mode *(on 1.19.2, groups appear in `/combattoggle status`)*. |
+| `/combattoggle client` | `combattoggle.client` | All players (`0`) | All 3 | Shows your installed client-mod version, or explains what the optional client mod adds with the configured download link. |
+| `/combattoggle help` | `combattoggle.help` | All players (`0`) | All 3 | Clickable, permission-filtered list of commands you can run. Bare `/combattoggle` also runs help on Forge 1.20.1 & NeoForge 1.21.1. |
 
 > [!TIP]
-> `/combat` and `/peace` are common literal names. If another mod or server plugin claims `/combat` or `/peace`, fall back to `/ct` or `/combattoggle toggle`.
+> `/combat` and `/peace` are common literal names. If another mod or plugin claims them, set
+> `enableShortCommandAliases = false` (takes effect on command-tree registration / restart) and
+> use `/combattoggle toggle`, `/combattoggle combat`, and `/combattoggle peace`.
 
-### Admin commands (1.19.2)
-
-| Command | Permission node | Vanilla fallback | Effect |
-|---|---|---|---|
-| `/combattoggle get <player>` | `combattoggle.admin.get` | Level `2` | Shows mode, tag status/remaining, cooldown remaining, and whether the player has the client mod (plus version). |
-| `/combattoggle set <players> <combat\|peace> [bypass]` | `combattoggle.admin.set` | Level `2` | Sets modes for one or more selected players. `bypass=true` skips cooldown (if `allowAdminBypassCooldown`) and tag guard (if `allowAdminBypassTag`). |
-| `/combattoggle resetcooldown <players>` | `combattoggle.admin.resetcooldown` | Level `2` | Clears both toggle and PvP cooldowns (including frozen offline remainders) for selected players. |
-| `/combattoggle tag <players> [seconds]` | `combattoggle.admin.tag` | Level `2` | **Set-exact** in both directions (`1`–`3600`s; defaults to `combatTagSeconds`): can shorten as well as extend an existing tag. Forces Combat mode if `forceCombatWhileTagged = true`. |
-| `/combattoggle untag <players>` | `combattoggle.admin.untag` | Level `2` | Clears combat tags for selected players and clears their action/boss bars. |
-| `/combattoggle list` or `/combattoggle list <combat\|peace\|tagged> [page]` | `combattoggle.admin.list` | Level `2` | Paginated (8 per page) list of online players showing mode, tag, cooldown, and client-mod status (`Y`/`-`). Bare `/combattoggle list` shows page 1 of all players; filtering accepts `combat`, `peace`, or `tagged` with optional `[page]` (no `all` literal and no bare page number without a filter). |
-| `/combattoggle resync` | `combattoggle.admin.resync` | Level `2` | Re-styles scoreboard teams (or removes them if disabled) and syncs all online players. |
-| `/combattoggle reload` | `combattoggle.admin.reload` | Level `2` | Rebuilds the `ServerRules` snapshot from `CTConfig`, runs reload hooks (team re-styling, boss-bar cleanup), and resyncs all online players. |
-
-### Region commands (1.19.2)
-
-All require `combattoggle.admin.region` (fallback level `2`) and operate on the caller's current dimension:
-
-| Command | Effect |
-|---|---|
-| `/combattoggle region add <name> <from> <to> <peace\|combat\|normal> [priority]` | Creates a cuboid region between block coordinates `<from>` and `<to>` with rule `peace` (force Peace & suppress tagging), `combat` (force Combat), or `normal` (carves out standard rules inside a lower-priority region or `spawnSafeRadius`). `priority` accepts `0`–`1000` (default `0`; highest wins on overlap). |
-| `/combattoggle region remove <name>` | Deletes a region by name from the current dimension. |
-| `/combattoggle region list` | Lists all regions in the current dimension with rule and priority. |
-| `/combattoggle region info <name>` | Displays rule, priority, min/max coordinates, and block volume for `<name>`. |
-| `/combattoggle region here` | Reports which highest-priority region covers your current position. |
-
-### Offline player commands (1.19.2)
-
-Require `combattoggle.admin.offline` (fallback level `2`):
-
-| Command | Effect |
-|---|---|
-| `/combattoggle offline <name> get` | Reads `<world>/playerdata/<uuid>.dat` via the server profile cache and prints the offline player's mode. |
-| `/combattoggle offline <name> combat` | Sets the offline player's saved capability to Combat (`preTagEnabled = true`). |
-| `/combattoggle offline <name> peace` | Sets the offline player's saved capability to Peace (`preTagEnabled = false`). |
-| `/combattoggle offline <name> resetcooldown` | Clears both cooldown timestamps and frozen cooldown remainders in saved playerdata. |
-| `/combattoggle offline <name> untag` | Clears any saved or frozen combat tag in saved playerdata. |
-
-Offline edits refuse if the target is currently online (to prevent their in-memory capability from overwriting the file), create a `<uuid>.dat_ct_bak` backup first, and write via a temp file atomic move.
+![Combat Toggle screenshot showing help chat in Minecraft](/screenshots/docs/combat-toggle/combattoggle-help-chat.webp "Clickable /combattoggle help output filters administrative entries automatically based on your permissions.")
 
 ---
 
-## 1.20.1 vs. 1.19.2 command comparison
+## Admin player-management commands
 
-| Capability | 1.20.1 Forge | 1.19.2 Forge |
+All admin subcommands check their individual `PermissionAPI` node first and fall back to
+`adminPermissionLevel` (default `2`) when no permissions mod overrides the node.
+
+| Command | Permission node | Effect |
 |---|---|---|
-| Player chat toggles (`/ct`, `/combat`, `/peace`) | Not registered (use <kbd>V</kbd>) | Registered |
-| `/combattoggle` bare command | Shows help | Brigadier root (use `/combattoggle help`) |
-| Multi-player selectors (`@a[...]`) | Single player only | Supported on `set`, `tag`, `untag`, `resetcooldown` |
-| `/combattoggle tag` behaviour | Extend-only (keeps longer tag) | Set-exact (shortens or extends) |
-| `/combattoggle reload` | Deprecated alias of `resync` | Rebuilds rules snapshot, hooks & syncs |
-| `list`, `region`, `offline`, `client` subcommands | Not present | Present |
-| `/combattoggle debug <player>` | Present | Not present |
-| Permission system | `adminPermissionLevel` (0–4) | Forge `PermissionAPI` nodes (`combattoggle.*`) |
+| `/combattoggle get <player>` | `combattoggle.admin.get` | Shows saved mode, effective mode & override, combat tag, cooldown, force-combat status (1.20.1/1.21.1), client-mod presence/version, and groups. |
+| `/combattoggle set <players> <combat\|peace> [bypass]` | `combattoggle.admin.set` *(+ `combattoggle.admin.bypass` when `bypass=true`)* | Sets saved mode for one or more players (accepts selectors like `@a[distance=..50]`). Setting a mode already held reports unchanged without firing events or cooldowns. |
+| `/combattoggle resetcooldown <players>` | `combattoggle.admin.resetcooldown` | Clears both toggle and PvP cooldowns (and any frozen offline remainders) for selected players. |
+| `/combattoggle tag <players> [seconds]` | `combattoggle.admin.tag` | Applies a combat tag (`1`–`3600`s; defaults to `combatTagSeconds`). **Forge 1.20.1 & NeoForge 1.21.1:** extend-only (keeps a longer existing tag). **Forge 1.19.2:** set-exact (can shorten or extend). Forces Combat if `forceCombatWhileTagged = true`. |
+| `/combattoggle untag <players>` | `combattoggle.admin.untag` | Clears combat tags without firing expiry notifications or mode restoration. |
+| `/combattoggle list` or `/combattoggle list <combat\|peace\|tagged> [page]` | `combattoggle.admin.list` | Paginated (8 per page) overview of online players showing effective mode, tag, cooldown, and client-mod presence (`Y`/`-`). |
+| `/combattoggle resync` | `combattoggle.admin.resync` | Reconciles scoreboard teams and resyncs HUD state for all online players. |
+| `/combattoggle reload` | `combattoggle.admin.reload` | Atomically rebuilds and validates the server settings snapshot (retaining last-known-good settings on error), reconciles teams/bossbars, re-evaluates regions, and resyncs all online players. |
+| `/combattoggle debug <player>` *(1.20.1 & 1.21.1)* | `combattoggle.admin.debug` | Prints an unlocalised diagnostic dump: schema version, game time, region count, preferred vs. effective mode, tag/tracker deadlines, cooldowns, active policy flags, groups, scoreboard team, and `CombatMetrics` counters. |
+| `/combattoggle debug` & `/combattoggle debug <attacker> <victim>` *(1.19.2)* | `combattoggle.admin.debug` | Bare form prints active policy summary and allow/deny/defer counts; two-player form evaluates a live side-effect-free `CombatDecision` (verdict, `DenialReason`, region, and group). |
+
+### What `bypass=true` does (and bypass permission separation)
+
+Supplying `bypass = true` on `/combattoggle set` (or group bulk set) requires a **separate**
+permission node (`combattoggle.admin.bypass`) so delegated moderators with `combattoggle.admin.set`
+cannot override combat tags or cooldowns unless explicitly granted. When permitted:
+
+1. Skips the cooldown gate — only if `allowAdminBypassCooldown = true`.
+2. Skips the tagged-player gate — only if `allowAdminBypassTag = true` (and on 1.20.1/1.21.1, when
+   switching a tagged player to Peace under `forceCombatWhileTagged`, **atomically clears their
+   combat tag** after `CombatToggleStateChangeEvent` succeeds).
+
+`bypass=true` never overrides another mod cancelling a mode-change event.
+
+---
+
+## Region & arena commands
+
+Require `combattoggle.admin.region` (fallback `adminPermissionLevel`) and operate on the caller's
+current dimension. Region IDs are normalized to lowercase slugs (`[a-z0-9_-]`, max 48 chars), and
+priorities span **`-1000` to `1000`** (default `0`).
+
+| Command | Platforms | Effect |
+|---|---|---|
+| `/combattoggle region pos1 [pos]` | All 3 | Records corner 1 (your current block position or explicit `<x> <y> <z>`) for vanilla-client selection. |
+| `/combattoggle region pos2 [pos]` | All 3 | Records corner 2 and previews the selection bounds. |
+| `/combattoggle region create <id> <policy> [priority]` | All 3 | Creates a region from your `pos1`/`pos2` selection in the current dimension. Warns on ambiguous same-priority overlaps. |
+| `/combattoggle region add <id> <from> <to> <policy> [priority]` | All 3 | Creates a region directly from explicit block coordinates (console-friendly). |
+| `/combattoggle region rename <id> <displayName>` | All 3 | Sets a friendly display name (up to 64 chars, spaces allowed) shown in enter/leave notices and HUD. |
+| `/combattoggle region edit <id> policy <policy>` | All 3 | Changes the region's policy. |
+| `/combattoggle region edit <id> priority <int>` | All 3 | Changes overlap priority (`-1000`..`1000`). |
+| `/combattoggle region edit <id> bounds <from> <to>` | Forge 1.20.1 & NeoForge 1.21.1 | Updates cuboid coordinates in place. |
+| `/combattoggle region edit <id> exitguard <true\|false>` | Forge 1.20.1 & NeoForge 1.21.1 | Enables/disables tagged arena exit pull-back for this `FORCE_COMBAT` arena. |
+| `/combattoggle region edit <id> exitlock <true\|false>` | Forge 1.19.2 | Marks this arena as exit-restricted while tagged *(also requires `[zoning] taggedBlockArenaExit = true` on 1.19.2)*. |
+| `/combattoggle region group <id> add <groupId>` | All 3 | Restricts arena eligibility to listed group IDs. Use bare group ID (e.g. `knights`) on 1.20.1/1.21.1 (`word()` argument); 1.19.2 accepts bare IDs or quoted qualified IDs like `"ct:knights"` (`string()` argument). |
+| `/combattoggle region group <id> remove <groupId>` | All 3 | Removes a group from the region's allowlist. |
+| `/combattoggle region group <id> clear` | All 3 | Clears group restrictions so all players are eligible again. |
+| `/combattoggle region remove <id>` | All 3 | Deletes the region from the current dimension. |
+| `/combattoggle region list [page]` | All 3 | Paginated (8 per page) list of regions in the current dimension in deterministic precedence order. |
+| `/combattoggle region info <id>` | All 3 | Displays policy, priority, coordinates, block volume, allowed groups, exit-guard flag, and overlapping regions (1.20.1/1.21.1). |
+| `/combattoggle region here` | All 3 | Reports the winning region (or spawn safe zone) at your position plus an effective-mode preview. |
+
+**Valid `<policy>` literals:**
+- `peace` (`FORCE_PEACE`), `combat` (`FORCE_COMBAT`), `optional` (`OPTIONAL_CONSENT`), `normal` (`NORMAL`).
+- On **Forge 1.19.2** only, `arena` is also accepted as an alias for `combat` (`FORCE_COMBAT`).
+
+---
+
+## Group commands
+
+Require `combattoggle.admin.group` (except player `group status` and leader `group mode` when
+enabled). Managed groups are persisted in world save data (`combattoggle_groups.dat`) with
+qualified IDs `ct:<id>`.
+
+| Command | Platforms | Effect |
+|---|---|---|
+| `/combattoggle group status` | Forge 1.20.1 & NeoForge 1.21.1 | Player command (`combattoggle.status`): shows your resolved groups, friendly fire, and policy mode. |
+| `/combattoggle group create <id> [displayName]` | All 3 | Creates an administrator-managed group. |
+| `/combattoggle group delete <id>` | All 3 | Deletes the group and resyncs online members. |
+| `/combattoggle group list` | All 3 | Lists all managed groups, member counts, friendly fire, and policy mode. |
+| `/combattoggle group info <id>` | All 3 | Shows full details (members, leaders, friendly fire, policy mode) for one group. |
+| `/combattoggle group add <id> <players>` | All 3 | Adds selected players to the group. |
+| `/combattoggle group remove <id> <players>` | All 3 | Removes selected players from the group. |
+| `/combattoggle group leader <id> add\|remove <player>` | All 3 | Designates or revokes a group leader (used when `groupModePolicy = GROUP_CONTROLLED` and `allowGroupLeadersToggleGroupMode = true`). |
+| `/combattoggle group friendlyfire <id> default\|allow\|deny` | Forge 1.20.1 & NeoForge 1.21.1 | Sets per-group friendly-fire override (`default` inherits `groupFriendlyFireEnabled`). |
+| `/combattoggle group friendlyfire <id> default\|on\|off` | Forge 1.19.2 | Sets per-group friendly-fire override (`on`/`off`/`default`). |
+| `/combattoggle group policy <id> individual\|combat\|peace` | Forge 1.20.1 & NeoForge 1.21.1 | Admin command setting the group's `GROUP_CONTROLLED` overlay mode and notifying online members. |
+| `/combattoggle group mode <id> individual\|combat\|peace` | All 3 | On **1.20.1 & 1.21.1**: group-leader command (requires `GROUP_CONTROLLED` + `allowGroupLeadersToggleGroupMode = true`). On **1.19.2**: usable by both admins (`admin.group`) and authorized group leaders. |
+| `/combattoggle group setmode <id> <combat\|peace> [bypass]` | Forge 1.20.1 & NeoForge 1.21.1 | Admin bulk-sets all online members' saved preference (requires `admin.group` + `admin.set`, plus `admin.bypass` if `bypass=true`). |
+| `/combattoggle group setall <id> <combat\|peace> [bypass]` | Forge 1.19.2 | Admin bulk-sets all online members' saved preference (requires `admin.set`, plus `admin.bypass` if `bypass=true`). |
+
+---
+
+## Offline player commands (all 3 platforms)
+
+Require `combattoggle.admin.offline` (fallback `adminPermissionLevel`):
+
+| Command | Effect |
+|---|---|
+| `/combattoggle offline <name> get` | Reads `<world>/playerdata/<uuid>.dat` via the server profile cache and reports the offline player's saved mode. |
+| `/combattoggle offline <name> combat` | Sets the offline player's saved mode to Combat. |
+| `/combattoggle offline <name> peace` | Sets the offline player's saved mode to Peace. |
+| `/combattoggle offline <name> resetcooldown` | Clears both cooldown timestamps (and frozen cooldown remainders) in saved playerdata. |
+| `/combattoggle offline <name> untag` | Clears saved and frozen combat tags in saved playerdata. |
+
+Offline edits refuse if the target is currently online (preventing in-memory overwrites), back up
+the original file to `<uuid>.dat_ct_bak`, and write atomically via a `.dat_ct_tmp` sibling file.
+On **NeoForge 1.21.1**, `OfflinePlayerEdits` reads and writes `neoforge:attachments/combattoggle:combat_toggle_data`
+and includes a legacy read fallback for Forge `ForgeCaps/combattoggle:state`.
+
+---
+
+## Complete PermissionAPI node reference (18 nodes)
+
+Works with **LuckPerms**, **FTB Ranks**, and any Forge/NeoForge `PermissionAPI` provider:
+
+| Node | Default / Fallback | Grants |
+|---|---|---|
+| `combattoggle.toggle` | Follows `toggleAccessPolicy` | `/ct`, `/combattoggle toggle`, <kbd>V</kbd> keybind, and player self-toggle API |
+| `combattoggle.self_set` *(1.20.1 & 1.21.1)* / `combattoggle.self.set` *(1.19.2)* | Follows `toggleAccessPolicy` *(requires `toggle` too)* | Explicit `/combat`, `/peace`, `/combattoggle combat`, `/combattoggle peace` |
+| `combattoggle.status` | `true` (all players) | `/combattoggle status` (and `group status` on 1.20.1/1.21.1) |
+| `combattoggle.client` | `true` (all players) | `/combattoggle client` |
+| `combattoggle.help` | `true` (all players) | `/combattoggle help` |
+| `combattoggle.admin.get` | OP `adminPermissionLevel` | `/combattoggle get` |
+| `combattoggle.admin.set` | OP `adminPermissionLevel` | `/combattoggle set` (without bypass) and group bulk set |
+| `combattoggle.admin.bypass` | OP `adminPermissionLevel` | `bypass=true` on `set` / group bulk set, and arena exit-guard exemption |
+| `combattoggle.admin.tag` | OP `adminPermissionLevel` | `/combattoggle tag` |
+| `combattoggle.admin.untag` | OP `adminPermissionLevel` | `/combattoggle untag` |
+| `combattoggle.admin.resetcooldown` | OP `adminPermissionLevel` | `/combattoggle resetcooldown` |
+| `combattoggle.admin.list` | OP `adminPermissionLevel` | `/combattoggle list` |
+| `combattoggle.admin.resync` | OP `adminPermissionLevel` | `/combattoggle resync` |
+| `combattoggle.admin.reload` | OP `adminPermissionLevel` | `/combattoggle reload` |
+| `combattoggle.admin.debug` | OP `adminPermissionLevel` | `/combattoggle debug` |
+| `combattoggle.admin.region` | OP `adminPermissionLevel` | `/combattoggle region ...` |
+| `combattoggle.admin.group` | OP `adminPermissionLevel` | `/combattoggle group ...` admin subcommands |
+| `combattoggle.admin.offline` | OP `adminPermissionLevel` | `/combattoggle offline ...` |
+
+---
+
+## Quick platform CLI diff table
+
+| Difference | Forge 1.20.1 & NeoForge 1.21.1 | Forge 1.19.2 |
+|---|---|---|
+| Explicit self-set node | `combattoggle.self_set` | `combattoggle.self.set` |
+| Bare `/combattoggle` | Prints help | Brigadier root (use `/combattoggle help`) |
+| `/combattoggle tag` | Extend-only | Set-exact (can shorten or extend) |
+| `/combattoggle debug` | `debug <player>` | `debug` and `debug <attacker> <victim>` |
+| Region `FORCE_COMBAT` literal | `combat` | `combat` or `arena` |
+| Region edit extras | `bounds <from> <to>`, `exitguard <bool>` | `exitlock <bool>` *(+ `taggedBlockArenaExit` config)* |
+| Group friendly-fire literals | `default \| allow \| deny` | `default \| on \| off` |
+| Group admin overlay & bulk set | `group policy`, `group setmode`, `group status` | `group mode`, `group setall` |

@@ -1,118 +1,137 @@
 # Combat Toggle — behavioural contract
 
-The exact rules the mod follows, so operators can predict it and integrators can rely on it.
-Where a previous version behaved differently, that is called out.
+The exact rules the mod follows across **Forge 1.20.1** and **NeoForge 1.21.1** (with Forge 1.19.2
+sharing the same core `CombatPolicyEngine` precedence), so operators can predict it and integrators
+can rely on it.
 
 ---
 
-## 1. Modes
+## 1. Modes (preferred vs. effective)
 
-Every player is in exactly one mode: **Peace** (cannot participate in PvP) or **Combat** (can).
-The mode is per-player, persists across logout, death, dimension change, and server restart, and is
-stored on a Forge capability attached to the player.
+Every player has a persisted **preferred mode**: **Peace** (cannot participate in PvP) or
+**Combat** (can). It persists across logout, death, dimension change, and server restart, stored on
+a Forge capability (`combattoggle:state`, schema `v3`) on Forge 1.19.2/1.20.1 or a NeoForge
+`AttachmentType` (`combattoggle:combat_toggle_data`, schema `v3`) on NeoForge 1.21.1.
 
-A player who has never joined before is put into `defaultCombatMode` (default: Peace). This is
-applied **once**, gated on a persisted `initialized` flag — so a server that later switches the
-default to Combat does not convert its existing Peace-mode players.
+A player who has never joined before is put into `defaultCombatMode` (default: Peace) **once**,
+gated on a persisted `initialized` flag — so switching the default later never converts existing
+Peace players (unless `resetModeOnJoin = true` is explicitly enabled).
+
+In **2.1.0**, **effective mode** is resolved dynamically by `CombatPolicyEngine` from the player's
+saved preference, current region/arena, `spawnSafeRadius`, `arenaOnlyWorld`, and optional
+`GROUP_CONTROLLED` group overlay. Entering a `FORCE_COMBAT` arena or `FORCE_PEACE` safe zone never
+overwrites saved preferred mode.
 
 ---
 
 ## 2. Who may hit whom
 
-`requireBothCombatEnabled` decides whether PvP is mutual opt-in or attacker-only.
+Every damage hook, indirect gate, pet AI target check, API query, status readout, and HUD sync
+evaluates the single side-effect-free `CombatPolicyEngine` in strict precedence order:
+1. Non-PvP, self-damage, unattributed damage, and `FakePlayer` automation → `DEFER_TO_VANILLA`.
+2. Vanilla `server.properties` `pvp=false` and upstream protection/claim cancellations → never overridden.
+3. Global `blockedDamageTypes` denylist (blocks listed damage types between players regardless of mode or arena).
+4. `enabledDimensions` (inactive dimensions → `DEFER_TO_VANILLA`).
+5. Hard safe zones (`FORCE_PEACE` regions and priority-0 `spawnSafeRadius`) at attacker, launch origin, or victim → denied in both directions, no tags applied.
+6. Arena rules: under default `allowCrossBorderArenaPvp = false`, `FORCE_COMBAT` forces PvP only between eligible participants inside the **same** arena; group-restricted arenas reject non-members; debounced `arenaEntryGraceSeconds` protects newly entered players; `arenaOnlyWorld = true` denies open-world PvP outside arenas.
+7. Shared non-Combat-Toggle group friendly fire (`groupFriendlyFireEnabled` / per-group override / vanilla team `friendlyFire=false`) and optional `GROUP_CONTROLLED` mode overlay (`PEACE` wins over `COMBAT` on conflict).
+8. Consent matrix (`requireBothCombatEnabled`):
 
-| `requireBothCombatEnabled` | Attacker | Victim | Result |
+| `requireBothCombatEnabled` | Effective Attacker | Effective Victim | Result |
 |---|---|---|---|
-| `true` (default) | Peace | Peace | blocked |
-| `true` | Combat | Peace | blocked |
-| `true` | Peace | Combat | blocked |
+| `true` (default) | Peace | Peace | blocked (`BOTH_PEACE`) |
+| `true` | Combat | Peace | blocked (`VICTIM_PEACE`) |
+| `true` | Peace | Combat | blocked (`ATTACKER_PEACE`) |
 | `true` | Combat | Combat | **allowed** |
-| `false` | Peace | Peace | blocked |
-| `false` | Peace | Combat | blocked |
+| `false` | Peace | Peace | blocked (`BOTH_PEACE`) |
+| `false` | Peace | Combat | blocked (`ATTACKER_PEACE`) |
 | `false` | Combat | Peace | **allowed** |
 | `false` | Combat | Combat | **allowed** |
 
-With `requireBothCombatEnabled = false`, a Peace-mode player **cannot** opt out of being hit. Only
-the attacker's mode matters. Use `true` if Peace mode is meant to be protective.
+9. `respawnProtectionSeconds` window (beats even two Combat players and forced arenas; forfeited immediately if the protected player attacks anyone).
+10. Authorized engagement commit (tags & cooldowns applied once; forced arena tags set `taggedInArenaOnly=true` so Peace players are never permanently flipped into open-world Combat).
 
-`blockedDamageTypes` is applied **before** the mode check and blocks the listed damage types between
-players regardless of either player's mode.
+With `requireBothCombatEnabled = false`, a Peace-mode player **cannot** opt out of being hit. Keep
+`tagVictimOnlyIfInCombat = true` (default) so unwilling Peace victims are not tagged, forced into
+Combat, or given a PvP cooldown.
 
-### 2.1 What counts as an attacker
+### 2.1 What counts as an attacker & indirect vectors
 
-Damage is traced back to a responsible player through direct hits, projectiles, primed TNT, and
-owned entities (tamed wolves, and modded summons implementing `OwnableEntity`), following up to 8
-ownership links with cycle detection.
+`DamageAttribution` traces damage to a responsible player through direct hits, projectiles, primed
+TNT, area-effect clouds, owned entities (`OwnableEntity`, `AbstractHorse#getOwnerUUID()` on 1.19.2,
+and soft adapters for **Iron's Spells 'n Spellbooks** `IMagicSummon` and **Villager Recruits**
+`AbstractRecruitEntity`), following up to 8 ownership links with cycle detection and zero chunk loads.
 
-Player-launched projectiles and primed TNT are stamped at spawn with their owner's UUID and mode.
-That snapshot is what makes a hit still decidable after its owner disconnects:
+Player-launched `Projectile`, `PrimedTnt`, and `AreaEffectCloud` entities are stamped at spawn with
+their owner's UUID, saved mode, and **launch-origin coordinates** so cross-border arena shots and
+mid-flight disconnects remain decidable:
 
 | Situation | Behaviour |
 |---|---|
-| Owner online | Their **live** mode decides. |
-| Owner online but the live link is broken (e.g. changed dimension) | Resolved by UUID; live mode decides. |
-| Owner disconnected, snapshot present | The snapshot mode decides. No tag, cooldown, or force is applied — they are not there. |
-| Owner disconnected, no snapshot (entity predates 2.0.0) | Treated as **Peace**, so the hit is blocked. Fail-closed by design. |
-| Forge fake player (machines, automation) | Unattributed; Combat Toggle does not interfere. |
-| No player in the chain | Unattributed; Combat Toggle does not interfere. |
+| Owner online (even in another dimension) | Their **live** mode and current/launch location decide. |
+| Owner disconnected, spawn snapshot present | The snapshot mode and launch origin decide. No tag, cooldown, or force applies to the offline player. |
+| Owner disconnected, no snapshot / owned pet of offline owner | Treated as **Peace** (`protectOfflineOwnersPets = true` protects offline owners' pets fail-closed). |
+| Forge / NeoForge `FakePlayer` (machines, automation) | Unattributed (`DEFER_TO_VANILLA`); Combat Toggle does not interfere. |
+| No player in the chain | Unattributed (`DEFER_TO_VANILLA`); Combat Toggle does not interfere (unless `blockUnattributedExplosionsNearPeace = true` for explosions). |
 
-**Not covered.** Vanilla `SnowGolem` does not implement `OwnableEntity` and stores no creator UUID,
-so snowball damage from a player-built snow golem is unattributable. Area-effect clouds, lingering
-potions, and some chained/indirect effects likewise lose their player attribution in vanilla. Prior
-changelogs claimed snow golems were covered; they were not, and are not.
+**Indirect & pet gates (2.1.0, enabled by default):**
+- `gatePotionsAndHooks = true`: Gates harmful splash/lingering `ThrownPotion`, `AreaEffectCloud`
+  effects (`MobEffectEvent.Applicable`), and `FishingHook` impacts.
+- `ExplosionEvent.Detonate`: Tracks recent player interactions (last 40 ticks within 12 blocks) for
+  End Crystals, TNT Minecarts, Respawn Anchors, and Nether/End Beds and removes protected players
+  and their pets/mounts from affected entities.
+- `protectPeacePlayersPets = true` & `suppressPetPvpTargeting = true`: Protects owned pets, tamed
+  mounts, modded summons, and ridden mounts, and prevents unauthorized pet PvP target acquisition
+  via `LivingChangeTargetEvent` (clearing neutral-mob anger via `NeutralMob#stopBeingAngry()`) while
+  leaving normal PvE untouched.
+
+**Still deliberately out of scope:** Vanilla `SnowGolem` (stores no creator UUID), pure
+environmental griefing (lava placement, fire, cactus, dripstone, anvil traps, suffocation), and
+third-party mods that call `setHealth()` directly while bypassing loader damage events.
 
 ### 2.2 Where enforcement runs
 
-* **Refusal** — `LivingAttackEvent` at `HIGH` priority. That is before knockback, the hurt sound,
-  the hurt animation, and the `PLAYER_HURT_ENTITY` advancement trigger. Cancelling later would leave
-  an attacker able to chain free knockback on a Peace-mode target.
-* **Tagging** — `LivingHurtEvent` at `LOWEST` priority, skipping cancelled events and non-positive
-  damage. A "PvP interaction" is therefore defined as: **damage from one player to another that
-  survived the entire event chain with a positive amount.** A hit fully absorbed by a shield does
-  not tag. Before 2.0.0 tagging ran at normal priority, so a mod cancelling the hit afterwards left
-  both players tagged and cooled down for damage that never happened.
+- **Forge 1.20.1 & Forge 1.19.2:**
+  - **Refusal:** `LivingAttackEvent` at `HIGH` priority (before knockback, hurt sound, hurt
+    animation, and `PLAYER_HURT_ENTITY`).
+  - **Authorized attempt:** `LivingAttackEvent` at `LOWEST` (non-cancelled only) — forfeits
+    attacker's respawn protection / arena grace and optionally tags when `tagOnAttemptedHit = true`
+    (so shield-blocked authorized attacks tag without tagging claim-cancelled hits).
+  - **Commit / fallback:** `LivingHurtEvent` at `LOWEST` (non-cancelled, positive damage).
+- **NeoForge 1.21.1:**
+  - **Refusal:** `LivingIncomingDamageEvent` at `HIGH`.
+  - **Authorized attempt:** `LivingIncomingDamageEvent` at `LOWEST` (non-cancelled, positive).
+  - **Defense-in-depth:** `LivingDamageEvent.Pre` at `LOWEST`.
+  - **Commit:** `LivingDamageEvent.Post` at `LOWEST` (positive final damage).
 
 ---
 
 ## 3. Combat tagging
 
-A permitted PvP interaction tags **both** players for `combatTagSeconds` (default 30). `0` disables
-tagging entirely.
+A permitted PvP interaction tags eligible participants for `combatTagSeconds` (default `30`s; `0`
+disables tagging; optional per-side `combatTagSecondsAttacker` / `combatTagSecondsVictim`).
 
-Tag duration is **absolute, not cumulative**. A tag request sets the deadline to
-`now + duration` only if that is later than the deadline already running. A 5-second request against
-a running 30-second tag therefore changes nothing, and `/combattoggle tag` reports `UNCHANGED`
-rather than announcing a duration it did not apply.
+Tag duration on PvP is **absolute, not cumulative**: the deadline advances to `now + duration` only
+if that is later than the running deadline. On Forge 1.20.1 & NeoForge 1.21.1, `/combattoggle tag`
+follows the same extend-only rule; on Forge 1.19.2, `/combattoggle tag` is set-exact.
 
-| Event | Fires when | Notes |
+| Event (1.20.1 & 1.21.1) | Fires when | Notes |
 |---|---|---|
-| `CombatTagAppliedEvent` | The deadline moves | Not posted for a request that changes nothing. `getOutcome()` distinguishes a fresh tag from an extension. |
-| `CombatTagExpiredEvent` | The tag elapses | Exactly once per tag. |
-| `CombatLoggedOutEvent` | Any disconnect | `isCombatLog()` is true if tag time remained. |
+| `CombatTagAppliedEvent` | The deadline moves | Not posted for a no-op request. `getOutcome()` distinguishes fresh tag vs. extension. |
+| `CombatTagExpiredEvent` | The tag elapses | Exactly once per tag. `isDeferred()` is `true` for offline-expiry catch-up on login. |
+| `CombatLoggedOutEvent` | Any disconnect | `isCombatLog()` is true if tag ticks remained; fires before `combatLogAction` runs. |
 
-**Offline expiry.** If a tag elapses while the player is disconnected, the notification and
-`CombatTagExpiredEvent` are delivered on their **next login**, not at the instant it ran out, with
-`isDeferred()` returning true. Anything that must act at the real expiry moment for an offline
-player has to schedule its own work from `CombatTagAppliedEvent`.
-
-**`/combattoggle untag` does not fire an expiry.** The tag was removed, not elapsed. No chat message
-and no `CombatTagExpiredEvent`.
+**`/combattoggle untag` does not fire an expiry.** The tag was removed, not elapsed.
 
 ---
 
 ## 4. Forcing and restoring
 
-`forceCombatWhileTagged` (default `true`) switches a player to Combat mode when they become tagged.
-
-The force is gated on the player **actually holding a tag at that moment**, not merely on the config
-flag. With `combatTagSeconds = 0` nothing is ever tagged, so nothing is ever forced. (Before 2.0.0
-the force block ran unconditionally, so this configuration permanently flipped Peace-mode victims
-into Combat with no tag to explain it and nothing to undo it.)
+`forceCombatWhileTagged` (default `true`) switches a player to Combat mode when they become tagged
+(except for `taggedInArenaOnly` tags earned purely inside a `FORCE_COMBAT` arena). Force is gated
+on the player actually holding a tag (`combatTagSeconds = 0` never forces anyone).
 
 ### 4.1 Precedence: force beats allow-toggle
-
-`forceCombatWhileTagged` and `allowToggleWhileTagged` contradict each other when both are on. The
-rule is defined once and applies identically to players and admins:
 
 | `forceCombatWhileTagged` | `allowToggleWhileTagged` | Tagged player may reach Peace? |
 |---|---|---|
@@ -121,37 +140,25 @@ rule is defined once and applies identically to players and admins:
 | `false` | `false` | No |
 | `false` | `true` | Yes |
 
-The contradictory combination is detected at config load and logged with its effective behaviour.
-
-Entering Combat mode is never restricted by the tag guard, under any combination.
+Entering Combat mode is never restricted by the tag guard.
 
 ### 4.2 After the tag expires
 
-With `restoreModeAfterTag = true` (default), a player who was forced into Combat returns to their
-previous mode when the tag elapses.
-
-* The mode held before the **first** force in that tag is what gets restored; a second force during
-  the same tag does not overwrite it.
-* Any deliberate mode change by the player or an admin during the tag **cancels** the pending
-  restore — a choice is not silently undone.
-* The restore posts `CombatToggleStateChangeEvent` with reason `TAG_EXPIRED_RESTORE` and can be
-  cancelled by another mod.
-
-With `restoreModeAfterTag = false`, the forced Combat mode simply persists after expiry.
+With `restoreModeAfterTag = true` (default on 1.20.1 & 1.21.1), a force-flipped player returns to
+the mode held before the **first** force in that tag when it elapses naturally — unless the player
+or an admin deliberately chose a mode while tagged, or `/combattoggle untag` cleared the tag. The
+restore posts `CombatToggleStateChangeEvent` (`TAG_EXPIRED_RESTORE`) and is cancellable.
 
 ---
 
 ## 5. Cooldowns
 
-A cooldown starts on the events enabled by `cooldownTriggersOnToggle` (default off) and
-`cooldownTriggersOnPvp` (default on), and lasts `cooldownSeconds` (default 600).
+A cooldown starts on `cooldownTriggersOnToggle` (default `false`) and/or `cooldownTriggersOnPvp`
+(default `true`, subject to `cooldownAppliesToVictim = true`), lasting `cooldownSeconds` (default `600`).
+"Never happened" is stored as an explicit sentinel (`-1` on 1.20.1/1.21.1; `Long.MIN_VALUE` on
+1.19.2), never tick `0`.
 
-**A player who has never triggered either has no cooldown, at any world age.** "Never happened" is a
-distinct stored value from "happened at world tick 0". Before 2.0.0 both were `0`, so on a fresh
-world every new player carried a full phantom cooldown for the first ten minutes and
-`/resetcooldown` wrote the same zero back, unable to clear it.
-
-`cooldownScope` decides which transitions an active cooldown blocks:
+`cooldownScope` (1.20.1 & 1.21.1) decides which directions an active cooldown blocks:
 
 | `cooldownScope` | Blocks Combat→Peace | Blocks Peace→Combat |
 |---|---|---|
@@ -160,130 +167,74 @@ world every new player carried a full phantom cooldown for the first ten minutes
 | `BOTH` | yes | yes |
 | `NONE` | no | no |
 
-**Only cooldowns that actually restrict you are shown.** The HUD, `/combattoggle status`, and the
-sync packet all report the cooldown in the direction of your *next* possible toggle, and stay silent
-when it blocks nothing. Under `PEACE_ONLY` a Peace-mode player has no restriction to display, and
-under `NONE` nobody ever does. Set the client option `showInformationalCooldown = true` to see the
-raw remainder anyway.
-
-**Corrupt timestamps.** A stored tick ahead of the world clock (restored backup, rolled-back world,
-edited NBT) is rewound to now and logged, so the remainder stays bounded by the configured duration
-instead of becoming a permanent lockout.
+The HUD, `/combattoggle status`, and sync packet report whether the cooldown restricts the player's
+*next* toggle; set client `showInformationalCooldown = true` to display non-blocking cooldowns too.
+Corrupt future timestamps from rolled-back backups are automatically clamped on login/respawn.
 
 ---
 
-## 6. Admin actions
+## 6. Access control & admin actions
 
-All admin subcommands require permission level `adminPermissionLevel` (default 2), read per
-invocation so a config reload takes effect without a restart.
-
-`bypass=true` on `/combattoggle set` does exactly two things:
-
-1. Skips the cooldown gate — but only if `allowAdminBypassCooldown` is `true`.
-2. Skips the force-combat-while-tagged gate. When it uses this to put a tagged player into Peace, it
-   **also clears their combat tag**, atomically. Leaving the tag running would produce a state the
-   next hit, respawn, or login would immediately undo.
-
-`bypass=true` does **not** override another mod cancelling `CombatToggleStateChangeEvent`.
-
-Setting a player to the mode they are already in reports `UNCHANGED`: no event, no cooldown, no
-nameplate change, and no claim that something happened.
-
-`announceAdminActionsToTarget` (default `true`) controls whether the affected player is told.
+- **Self-toggle access (`toggleAccessPolicy`):** `SELF_SERVICE` (default), `PERMISSION_GATED`, or
+  `ADMIN_ONLY`, enforced identically across `/ct`, `/combat`, `/peace`, `/combattoggle toggle|combat|peace`,
+  the <kbd>V</kbd> keybind packet, and `CombatToggleAPI.requestPlayerToggle`.
+- **Granular `PermissionAPI` nodes:** 18 boolean nodes with `adminPermissionLevel` (default `2`) OP
+  fallback, checked inside every command handler.
+- **Bypass separation:** `bypass=true` on `/combattoggle set` (or group bulk set) requires
+  `combattoggle.admin.bypass` separately from `combattoggle.admin.set`. When permitted:
+  1. Skips the cooldown gate if `allowAdminBypassCooldown = true`.
+  2. Skips the tagged-player gate if `allowAdminBypassTag = true` — and when putting a tagged player
+     into Peace under `forceCombatWhileTagged`, atomically clears their tag so login/respawn/hits
+     cannot undo the change.
+  3. Never overrides another mod cancelling `CombatToggleStateChangeEvent`.
+- Setting a player to the mode they already hold reports `UNCHANGED` (no event, no cooldown, no
+  team churn).
+- `/combattoggle offline <name> get|combat|peace|resetcooldown|untag` edits offline playerdata files
+  with `.dat_ct_bak` backup and atomic write, refusing if the player is online.
 
 ---
 
 ## 7. Nameplates and scoreboard teams
 
-Vanilla scoreboard team membership is **exclusive** — `Scoreboard#addPlayerToTeam` removes the
-player from their current team first. A Combat Toggle nameplate and a factions/minigame/permissions
-nameplate cannot both be shown through teams.
-
-`teamConflictPolicy` makes that an explicit choice:
-
-| Value | Behaviour |
-|---|---|
-| `PRESERVE_EXISTING` (default) | A player already on a team this mod does not own keeps it, and gets no Combat Toggle nameplate. Logged once per player at debug level. |
-| `OVERRIDE` | The player is moved onto the Combat Toggle team, evicting them from the other one. |
-
-Set `useScoreboardTeams = false` to leave the scoreboard alone entirely.
-
-Team **ownership** is recorded in world save data. A team that already exists under a configured
-name and was not created by this mod is reported and left untouched, rather than being silently
-repainted; nameplates are disabled for that session until the collision is resolved. Renaming the
-teams in the config cleans up the previous ones, including releasing their members.
-
-Team creation and configuration happen at server start, on config reload, and on
-`/combattoggle resync` — not on every login, respawn, and toggle. Appearance is only written when a
-value actually differs, because every vanilla team setter broadcasts the whole team to every client.
+Vanilla scoreboard team membership is exclusive. On all three platforms in `2.1.0`:
+- `teamConflictPolicy = PRESERVE_EXISTING` *(default)* tracks owned teams in `TeamOwnershipData`
+  (`combattoggle_teams.dat`) and never evicts players from foreign vanilla `/team` or third-party
+  mod teams.
+- `OVERRIDE` (1.20.1 & 1.21.1) / `OVERRIDE_WITH_WARNING` (1.19.2) moves players onto Combat
+  Toggle's team.
+- Combat Toggle's visual teams are **strictly excluded** from `GroupService` friendly-fire and
+  arena-admission checks.
+- Teams are styled only at server start, config reload, and `/combattoggle resync`, dirty-checked
+  before calling setters, and cleaned up automatically when renamed or disabled.
 
 ---
 
-## 8. Lifecycle
+## 8. Lifecycle & combat logging
 
 | Event | Behaviour |
 |---|---|
 | **First join** | `defaultCombatMode` applied once; one-off welcome message if `sendWelcomeMessage`. |
-| **Death / respawn** | All state carries over. Capability state is copied in `PlayerEvent.Clone` for both death and non-death recreation. |
-| **Dimension change** | All state carries over. Timers use the overworld clock regardless of which dimension the player is in. |
-| **Logout** | `CombatLoggedOutEvent` posted with the remaining tag; nameplate membership, rate-limit bucket, and tag tracking released. Stored state is untouched. |
-| **Login** | Stored ticks repaired if implausible; a running tag re-registers for expiry; a tag that elapsed offline delivers its notification now; nameplate and client state resynchronised. |
-| **Server restart** | All state persists. |
-| **Config reload** | Snapshot rebuilt on Forge's config thread; teams reconciled and all online players resynchronised on the server thread. |
+| **Death / respawn** | Preferred mode and cooldowns carry over (`PlayerEvent.Clone`). Tag clears on death if `clearTagOnDeath = true`; `respawnProtectionSeconds > 0` grants post-death immunity (forfeited on attacking). |
+| **Dimension change** | All state carries over; arena exit-guard anchor resets; timers use the unified overworld clock. |
+| **Logout** | `CombatLoggedOutEvent` posted first; then `freezeCooldownOffline` and `combatLogAction` (`NONE`, `FREEZE_TAG`, `KILL`, `KEEP_BODY`) run; transient warm-ups, arena grace, and rate-limit buckets clear. |
+| **Login** | Timestamps repaired; pending `KEEP_BODY` settled safely; frozen tags/cooldowns thawed once; running tags re-registered; offline-elapsed tags deliver deferred notifications; region state, nameplates, and optional client sync refresh. |
+| **Server restart** | Player state, regions (`combattoggle_regions.dat`), groups (`combattoggle_groups.dat`), team ownership (`combattoggle_teams.dat`), and body records (`combattoggle_bodies.dat`) persist. |
+| **Config reload** | Atomic validated snapshot rebuild retaining last-known-good on failure; teams reconciled, regions re-evaluated, and all online players resynced on the server thread. |
 
 ### 8.1 Game time, not wall clock
 
-All persisted timers are **game ticks** (`level.getGameTime()`), which is monotonic, saved with the
-world, and immune to NTP steps or clock edits.
-
-The consequence worth stating plainly: **game time does not advance while the server is stopped.**
-A tag with 10 seconds left at shutdown still has 10 seconds left at startup. Time a *player* spends
-offline while the *server* keeps running does elapse normally. These are different situations and
-they behave differently.
+All persisted timers use overworld **game ticks** (`level.getGameTime()`), monotonic and immune to
+NTP/clock edits. Game time pauses while the server is stopped; while the server stays running,
+offline tag countdown depends on `combatLogAction` (`NONE` counts down; `FREEZE_TAG` / `KEEP_BODY`
+pauses).
 
 ---
 
 ## 9. Event cancellation
 
-`CombatToggleStateChangeEvent` is cancellable and is posted before **every** real mode change —
-player toggle, admin command, force flip, first-join assignment, and post-expiry restore alike.
-
-When cancelled:
-
-* no state is written, no cooldown starts, no nameplate changes;
-* the requesting player is told the change was refused (previously only the admin command explained
-  this — a player pressing the keybind just saw nothing happen);
-* the client is resynchronised so an optimistic HUD is corrected.
-
-`getOldCombatState()` gives the previous mode directly. Querying `CombatToggleAPI` from inside the
-listener also still returns the old value, since the event is posted before the write.
-
----
-
-## 10. 2.1.0 Behavioural Contract Extensions
-
-Release **2.1.0** supersedes the 2.0.0 scope limitations above with opt-in, server-configurable
-capabilities while preserving all 2.0.0 defaults on Forge 1.20.1 upgrades:
-
-* **Single authoritative `CombatPolicyEngine`:** Every damage hook, indirect vector gate
-  (splash/lingering potions, area-effect clouds, fishing hooks, end crystals, TNT minecarts,
-  respawn anchors, Nether/End beds), pet AI target check, API query, status readout, and HUD sync
-  derives from one side-effect-free decision (`ALLOW`, `DENY`, or `DEFER_TO_VANILLA`) with an exact
-  `DenialReason`. See [`ARENAS_AND_ADMIN_GUIDE.md`](ARENAS_AND_ADMIN_GUIDE.md) for the full 10-step
-  precedence table.
-* **Preferred mode vs. effective mode:** Entering a `FORCE_COMBAT` arena or `FORCE_PEACE` safe
-  region temporarily supersedes *effective* mode without modifying saved *preferred* mode. Tags
-  earned exclusively inside a forced arena (`taggedInArenaOnly=true`) never promote a Peace player
-  into global open-world Combat.
-* **Cross-border & launch-origin safety:** Projectiles, primed TNT, and lingering clouds capture
-  launch coordinates at spawn. Under default `allowCrossBorderArenaPvp=false`, a `FORCE_COMBAT`
-  arena authorizes forced fighting only between eligible participants inside the **same** arena.
-* **Pet & mount targeting:** `LivingChangeTargetEvent` suppresses unauthorized PvP target
-  acquisition and clears stale neutral-mob retaliation (`NeutralMob#stopBeingAngry()`) while
-  leaving normal PvE untouched.
-* **Offline-player administration & optional client support:** `/combattoggle offline` safely edits
-  disconnected players' saved data with `.dat_ct_bak` backup and atomic write; network channels are
-  now optional across all three platforms (`IGNORE_SERVER_VERSION` + `acceptMissingOr` on Forge,
-  `PayloadRegistrar#optional()` + `hasChannel(...)` on NeoForge 1.21.1).
-* **Still out of scope:** Pure environmental griefing (lava/fire/cactus/anvil traps) and custom
-  third-party health mutations (`setHealth`) that bypass the loader damage event pipeline.
+`CombatToggleStateChangeEvent` (`@Cancelable` on Forge 1.20.1; `ICancellableEvent` on NeoForge
+1.21.1) fires before **every** real mode write (`PLAYER_TOGGLE`, `ADMIN_SET`,
+`FORCE_COMBAT_WHILE_TAGGED`, `FORCE_COMBAT_ADMIN_TAG`, `FORCE_COMBAT_ON_LOGIN`,
+`TAG_EXPIRED_RESTORE`, `INITIAL_ASSIGNMENT`, `WARMUP_COMMIT`, `JOIN_RESET`, `GROUP_BULK_SET`).
+When cancelled, no state changes, no cooldown starts, no nameplate mutates, the player is informed,
+and the client is resynced.

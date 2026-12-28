@@ -1,110 +1,104 @@
 # Building Combat Toggle
 
-## Requirements
+Combat Toggle `2.1.0` builds independently for three loader/version targets from this repository.
+Only the matching JDK is needed — each variant commits its own Gradle wrapper.
 
-Only a JDK. Everything else, including Gradle itself, is fetched by the committed wrapper.
+---
 
-| | |
-|---|---|
-| JDK | 17 (Temurin recommended) |
-| Gradle | 8.1.1, via the committed wrapper — **do not** rely on a system Gradle |
-| ForgeGradle | 6.0.24 |
-| Minecraft / Forge | 1.20.1 / 47.3.0 |
-| Mappings | official, 1.20.1 |
+## Supported build targets
+
+| Target | Directory | JDK | Gradle (wrapper) | Plugin | Minecraft / Loader | Output JAR |
+|---|---|---|---|---|---|---|
+| **Forge 1.20.1** | `.` *(repo root)* | **17** (Temurin recommended) | `8.1.1` | ForgeGradle `6.0.24` | `1.20.1` / Forge `47.3.0` | `build/libs/combattoggle-forge-1.20.1-2.1.0.jar` |
+| **Forge 1.19.2** | `forge-1.19.2/` | **17** | committed wrapper | ForgeGradle `6.0.24` | `1.19.2` / Forge `43.3.0` | `forge-1.19.2/build/libs/combattoggle-forge-1.19.2-2.1.0.jar` |
+| **NeoForge 1.21.1** | `neoforge-1.21.1/` | **21** | `8.10.2` | ModDevGradle `2.0.141` | `1.21.1` / NeoForge `21.1.248` | `neoforge-1.21.1/build/libs/combattoggle-neoforge-1.21.1-2.1.0.jar` |
+
+All three variants use official Mojang mappings (`official` / Mojmap) and UTF-8 compilation/test
+encoding (required for the literal BMP `⚔ ` and `☕ ` defaults and multi-locale JSON files).
+
+---
 
 ## Commands
 
+Run inside the desired target directory (root for Forge 1.20.1, `forge-1.19.2/` for Forge 1.19.2,
+or `neoforge-1.21.1/` for NeoForge 1.21.1):
+
 ```bash
-./gradlew build            # compile, test, verify resources, produce the JAR
-./gradlew compileJava      # compile only
-./gradlew test             # unit tests only
-./gradlew check            # tests + resource verification
-./gradlew runClient        # dev client
-./gradlew runServer        # dev server
-./gradlew genIntellijRuns  # IDE run configurations
-./gradlew genEclipseRuns
+./gradlew build              # compile, unit tests, verification tasks, produce the JAR
+./gradlew compileJava        # compile only
+./gradlew test               # JUnit 5 unit tests (no Minecraft bootstrap required)
+./gradlew check              # unit tests + verifyTranslations + verifyServerSafety
+./gradlew runGameTestServer  # headless in-game GameTest suite
+./gradlew runClient          # dev client
+./gradlew runServer          # dev server
 ```
 
-On Windows use `.\gradlew.bat`. The first build downloads and decompiles Minecraft and takes several
-minutes; later builds are seconds.
+On Windows use `.\gradlew.bat`. The first build downloads and prepares Minecraft assets and takes a
+few minutes; subsequent builds take seconds.
+
+---
 
 ## The wrapper JAR
 
-`gradle/wrapper/gradle-wrapper.jar` **is committed**, and must stay committed. Both wrapper scripts
-put it on the bootstrap classpath, so without it a clean clone fails before Gradle starts with
-`ClassNotFoundException: org.gradle.wrapper.GradleWrapperMain`. Gradle
-[documents this file as version-controlled](https://docs.gradle.org/current/userguide/gradle_wrapper.html);
-a `.gitignore` entry for it was the reason a fresh clone of this repository was unbuildable before
-2.0.0.
+`gradle/wrapper/gradle-wrapper.jar` **is committed** in every variant directory and must stay
+committed. Both wrapper scripts place it on the bootstrap classpath.
 
-**Provenance.** Extracted from the official Gradle 8.1.1 binary distribution
-(`gradle-8.1.1/lib/plugins/gradle-wrapper-8.1.1.jar`), not downloaded from a third-party host.
+**Root (Forge 1.20.1) wrapper provenance:** Extracted from the official Gradle `8.1.1` binary
+distribution (`gradle-8.1.1/lib/plugins/gradle-wrapper-8.1.1.jar`):
 
 | | |
 |---|---|
-| Version | 8.1.1 |
+| Version | `8.1.1` |
 | SHA-256 | `ed2c26eba7cfb93cc2b7785d05e534f07b5b48b5e7fc941921cd098628abca58` |
 
 Verify locally with:
-
 ```bash
 sha256sum gradle/wrapper/gradle-wrapper.jar
 ```
 
-CI validates it independently: `gradle/actions/setup-gradle` checks the wrapper JAR against Gradle's
-published checksum list on every run, before any build logic executes.
+`.gitattributes` pins `gradlew` to LF, `gradlew.bat` to CRLF, and marks wrapper JARs as binary.
 
-To upgrade Gradle, run `gradle wrapper --gradle-version <version>` from a trusted Gradle
-installation, commit all four wrapper files, and update the checksum above.
+---
 
-## Line endings
+## Automated verification & tests
 
-`.gitattributes` pins `gradlew` to LF and `gradlew.bat` to CRLF, and marks the wrapper JAR binary.
-Both scripts break if their line endings are rewritten, and the JAR is corrupted by any text filter.
+Running `./gradlew check` executes:
 
-## Verification tasks
+- **JUnit 5 suite:** Pure policy, cooldown, tag, spatial-index, region precedence, migration, and
+  locale checks (`125` tests on Forge 1.20.1, `115` on Forge 1.19.2, `110` on NeoForge 1.21.1).
+- **`verifyTranslations` (1.20.1 & 1.21.1) / `LangFilesTest` (1.19.2):** Enforces that all six
+  shipped locales (`en_us`, `de_de`, `fr_fr`, `pt_br`, `ru_ru`, `zh_cn`) have identical keys, zero
+  duplicates, and matching `%s` placeholder counts (`209` keys on 1.20.1/1.21.1; `205` keys on
+  1.19.2).
+- **`verifyServerSafety`:** Fails the build if any Java file outside the `client/` package imports
+  client-only Minecraft, Blaze3D, Forge/NeoForge client, or LWJGL classes.
+- **`./gradlew runGameTestServer`:** Runs in-game enforcement, arena, pet/mount, and lifecycle
+  GameTests (`11` on Forge 1.20.1, `18` on Forge 1.19.2, `11` on NeoForge 1.21.1).
 
-`check` runs two project-specific checks in addition to the unit tests:
-
-* **`verifyTranslations`** — every `combattoggle.*` key used in Java exists in `en_us.json`, every
-  declared key is used, and there are no duplicates. Catches the class of bug where chat shows a raw
-  key instead of a message.
-* **`verifyServerSafety`** — no class outside `com.runecraft.combattoggle.client` imports
-  `net.minecraft.client.*`, `com.mojang.blaze3d.*`, `net.minecraftforge.client.*`, or `org.lwjgl.*`.
-  Catches accidental client-class loading, which fails only on a dedicated server.
-
-Neither replaces running a dedicated server against a real client, which stays a manual step in
-[`docs/RELEASING.md`](RELEASING.md).
+---
 
 ## Reproducible builds
 
-Two clean builds of identical sources produce a byte-identical JAR. This is verified, not aspirational:
+All three variants configure `preserveFileTimestamps = false`, `reproducibleFileOrder = true`, no
+volatile manifest timestamp, and pinned UTF-8 encoding so two clean builds of identical source
+produce byte-identical JARs:
 
 ```bash
 ./gradlew clean build && sha256sum build/libs/combattoggle-*.jar
 ./gradlew clean build && sha256sum build/libs/combattoggle-*.jar   # must match
 ```
 
-Three things make it hold. Archive tasks set `preserveFileTimestamps = false` and
-`reproducibleFileOrder = true`; the manifest carries no build timestamp (an
-`Implementation-Timestamp` guaranteed a different hash for identical sources, so it was removed);
-and compiler and resource encoding are pinned to UTF-8 rather than inheriting the platform default.
+---
 
-## Project coordinates
+## Project coordinates & regenerating art
 
-`gradle.properties` is the single source of truth for the version, the supported platform range, and
-the mod metadata. `processResources` expands those values into `META-INF/mods.toml` and
-`pack.mcmeta`, so the build, the artifact name, and the mod metadata cannot drift apart. Change the
-version in `gradle.properties` only.
-
-## Regenerating art
-
-Both generators are committed so the assets are editable rather than opaque binaries. They need only
-a JDK:
-
-```bash
-java tools/GenerateLogo.java src/main/resources/logo.png
-java tools/GenerateCompactHudTextures.java src/main/resources/assets/combattoggle/textures/gui
-```
-
-The wide 51×19 badges (`combat.png`, `peace.png`) are hand-authored and have no generator.
+- **Forge 1.20.1** and **NeoForge 1.21.1** centralize version and dependency ranges in
+  `gradle.properties` and expand them into `META-INF/mods.toml` / `META-INF/neoforge.mods.toml`
+  (and `pack.mcmeta` on 1.20.1).
+- **Forge 1.19.2** defines `version` in `forge-1.19.2/build.gradle` and `forge-1.19.2/src/main/resources/META-INF/mods.toml`.
+- Asset generators (require only a JDK):
+  ```bash
+  java tools/GenerateLogo.java src/main/resources/logo.png
+  java tools/GenerateCompactHudTextures.java src/main/resources/assets/combattoggle/textures/gui
+  ```
+  The wide `51×19` badges (`combat.png`, `peace.png`) are hand-authored.

@@ -1,88 +1,164 @@
 # FAQ & Troubleshooting
 
+![Combat Toggle screenshot showing keybind toggle HUD overlay in Minecraft](/screenshots/docs/combat-toggle/combattoggle-keybind-toggle-hud.webp "Pressing V on a modded client — or running /ct on any vanilla or modded client — switches between Peace and Combat mode.")
+
+---
+
 ## Installation & connecting
 
-**Why did a 1.20.1 client get disconnected with a mod/channel mismatch message?**
-On **1.20.1 Forge**, Combat Toggle uses a strict network protocol (`v4`) and must be installed on **both** the server and every client at matching `2.0.0` versions. Update both sides to `2.0.0`.
+**Can vanilla clients (or modded clients without Combat Toggle) join my server?**
+**Yes — on all three platforms in `2.1.0`** (**Forge 1.19.2**, **Forge 1.20.1**, and **NeoForge
+1.21.1**). Install the matching `2.1.0` JAR on the server only; vanilla clients pass the handshake,
+can use `/ct`, `/combat`, `/peace`, `/combattoggle status`, and `/combattoggle help`, and see live
+combat-tag countdowns on the action bar.
 
-**Can vanilla clients join without installing the mod?**
-- On **1.19.2 Forge**: **Yes.** Install the mod on the server; vanilla clients pass the handshake, can use `/ct`, `/combat`, `/peace`, and `/combattoggle status`, and see action-bar tag timers.
-- On **1.20.1 Forge**: **No.** Both client and server require the mod.
+**Why did a modded client get disconnected with a network/protocol mismatch?**
+Vanilla clients and clients without Combat Toggle pass through freely, but clients that *do* have
+an older Combat Toggle JAR installed (such as `2.0.0` on protocol `4` for 1.20.1 or protocol `2`
+for 1.19.2) must update to `2.1.0` (protocol `5` on 1.20.1/1.21.1; protocol `3` on 1.19.2) so
+their HUD and packets match the server.
 
 **Does Combat Toggle work in single-player?**
-Yes, on both versions. You can test the toggle, HUD, timers, commands (with cheats enabled), and PvP enforcement against owned entities or with LAN/local testing.
+Yes, on all three platforms. You can test the HUD, keybind, regions, groups, commands (with cheats
+enabled), and LAN multiplayer.
 
 ---
 
-## Toggling & cooldowns
+## Toggling, permissions & cooldowns
+
+**Why do `/ct`, `/combat`, `/peace`, and <kbd>V</kbd> say self-toggling is disabled or locked?**
+The server has `toggleAccessPolicy` set to `ADMIN_ONLY` or `PERMISSION_GATED` (in `[admin]` on
+1.20.1/1.21.1; `[server]` on 1.19.2), or a permissions mod denied `combattoggle.toggle` /
+`combattoggle.self_set` (`combattoggle.self.set` on 1.19.2). Ask an administrator or check
+`/combattoggle status`.
+
+**Why can't a moderator with `combattoggle.admin.set` use `bypass=true`?**
+In `2.1.0`, bypass authority is deliberately separated into its own permission node:
+**`combattoggle.admin.bypass`**. Grant that node only to staff who should be allowed to override
+combat tags and cooldowns (and note `allowAdminBypassCooldown` / `allowAdminBypassTag` must also be
+`true`).
 
 **Why can't I switch back to Peace mode after hitting someone?**
-You have either an active **combat tag** (default 30 seconds) or an active **cooldown** (default 10 minutes from PvP). Run `/combattoggle status` to see which restriction is blocking you and how much time remains.
+You have either an active **combat tag** (default 30s) or an active **cooldown** (default 10 min
+from PvP). Run `/combattoggle status` to see which restriction is blocking you and how much time
+remains.
 
-**Why doesn't the `CD:` timer show under my badge while I'm in Peace mode on 1.20.1?**
-Under the default `cooldownScope = PEACE_ONLY`, your cooldown only blocks `Combat → Peace` and never blocks entering `Combat`. On 1.20.1, the HUD only shows a cooldown when it actually restricts your **next** toggle. If you want to see the raw timer anyway, set `showInformationalCooldown = true` in `config/combattoggle-client.toml`.
+**Why doesn't the `CD:` timer show under my badge while I'm in Peace mode on 1.20.1 / 1.21.1?**
+Under default `cooldownScope = PEACE_ONLY`, your cooldown only blocks `Combat → Peace`, never
+`Peace → Combat`. The HUD only displays cooldowns that restrict your **next** switch. Set
+`showInformationalCooldown = true` in `config/combattoggle-client.toml` if you want to view
+non-blocking cooldowns too.
 
-**I pressed <kbd>V</kbd> while typing in chat or looking in a chest and it didn't toggle (or did it?).**
-Key presses made while a GUI screen is open are ignored. On 1.20.1 `2.0.0`, buffered clicks made inside a screen are explicitly drained so closing the screen never triggers a delayed toggle.
+**I set both `forceCombatWhileTagged = true` and `allowToggleWhileTagged = true`, why can't tagged players enter Peace?**
+`forceCombatWhileTagged` always wins over `allowToggleWhileTagged`. To allow tagged players to
+toggle to Peace, set `forceCombatWhileTagged = false` and `allowToggleWhileTagged = true`.
 
-**I have both `forceCombatWhileTagged = true` and `allowToggleWhileTagged = true`, why can't tagged players go to Peace?**
-`forceCombatWhileTagged` always takes precedence over `allowToggleWhileTagged` (for both players and non-bypassing admins). To let tagged players switch to Peace, set `forceCombatWhileTagged = false` and `allowToggleWhileTagged = true`.
+**Why didn't my cooldown or tag count down while the server was stopped?**
+All persisted timers run on **overworld game ticks** (20 ticks/second). When the server stops, game
+time pauses. If `combatLogAction = FREEZE_TAG` (default on 1.19.2; opt-in on 1.20.1/1.21.1) or
+`freezeCooldownOffline = true`, timers also pause while *you* are offline even when the server
+stays running.
 
-**Why didn't my cooldown or tag count down while the server was turned off?**
-All persisted timers run on **overworld game ticks** (`20` ticks/second). When the server is stopped, world game time stops advancing. (And on 1.19.2 with the default `combatLogAction = FREEZE_TAG`, your combat tag also pauses whenever *you* log out even while the server stays running.)
-
-**My tag expired, why didn't my mode switch back to Peace?**
-- On **1.20.1**, `restoreModeAfterTag` is `true` by default, **only** restores if you were force-flipped into Combat (`forceCombatWhileTagged`), and **cancels** the restore if you or an admin deliberately changed your mode while tagged (or if `/combattoggle untag` was used, or another mod cancelled `TAG_EXPIRED_RESTORE`).
-- On **1.19.2**, `revertModeOnTagExpiry` defaults to **`false`** — set it to `true` in `[cheese]` if you want tags to auto-revert on expiry.
+**My tag expired — why didn't my mode revert to Peace?**
+- On **Forge 1.20.1 & NeoForge 1.21.1**, `restoreModeAfterTag` defaults to `true`, only reverts if
+  you were force-flipped into Combat by a tag, and cancels the restore if you or an admin
+  deliberately changed your mode during the tag (or if `/combattoggle untag` was used).
+- On **Forge 1.19.2**, `revertModeOnTagExpiry` defaults to `false` — enable it in `[cheese]` if you
+  want natural online tag expiries to revert mode.
+- Note: Tags earned inside a `FORCE_COMBAT` arena never overwrite your saved Peace preference in
+  the first place — leaving the arena restores Peace automatically.
 
 ---
 
-## Combat rules & protection
+## Combat rules, arenas, groups & protection
 
-**Why did someone hit me in Peace mode?**
-Check these settings in `<world>/serverconfig/combattoggle-server.toml`:
-1. **`requireBothCombatEnabled`:** If set to `false`, Combat attackers can hit Peace players freely. Set it to `true` if Peace mode must be protective.
-2. **1.19.2 `combat` regions / `enabledDimensions`:** You may be standing inside a `/combattoggle region` with rule `combat`, or in a dimension excluded by `enabledDimensions`.
-3. **1.20.1 unattributable sources:** Vanilla snow golems (`SnowGolem` does not implement `OwnableEntity`), area-effect clouds, lingering potions, and environmental traps (lava, cactus, suffocation) cannot be traced back to a player on 1.20.1.
-4. **Bypassing mods:** Damage from another mod that uses custom mixins bypassing both `LivingAttackEvent` and `LivingHurtEvent` cannot be intercepted.
+**Why did someone hit me while my saved preference is Peace?**
+Run `/combattoggle status` (or ask an admin to run `/combattoggle debug <player>` on 1.20.1/1.21.1
+or `/combattoggle debug <attacker> <victim>` on 1.19.2) and check:
+1. **Forced arena (`FORCE_COMBAT`):** Standing inside a PvP arena overrides your effective mode to
+   Combat while you are inside (your saved Peace preference returns automatically when you exit).
+2. **`GROUP_CONTROLLED` mode:** If the server enabled `groupModePolicy = GROUP_CONTROLLED`, your
+   group's `COMBAT` policy can override individual preference (shown on HUD and in chat).
+3. **`requireBothCombatEnabled = false`:** Asymmetric mode lets Combat attackers hit Peace players.
+4. **`enabledDimensions`:** The current dimension may be outside the server's configured list.
+5. **Out-of-scope damage:** Pure environmental griefing (lava, fire, cactus, anvil traps), vanilla
+   `SnowGolem` snowballs, or third-party mods that mutate health directly via `setHealth()` without
+   firing loader damage events.
 
-**Why didn't hitting someone with a shield block start a combat tag?**
-- On **1.20.1**, a "PvP interaction" is defined as positive damage surviving `LivingHurtEvent` at `LOWEST` priority, so a 0-damage shield-blocked hit does not tag.
-- On **1.19.2**, `tagOnAttemptedHit` is `true` by default, so attempted allowed attacks tag even through shields.
+**Why can't two Combat-mode players hurt each other?**
+Check `/combattoggle status` and `/combattoggle region here` for:
+1. Vanilla `server.properties` `pvp=false`, or another land-claim/protection mod cancelling hits.
+2. Hard safe zone (`FORCE_PEACE` region or `spawnSafeRadius`) at the attacker, victim, or
+   projectile launch origin.
+3. Cross-border arena protection (`allowCrossBorderArenaPvp = false` blocks hitting across the edge
+   of a `FORCE_COMBAT` arena), group-restricted arena admission, or `arenaOnlyWorld = true`.
+4. Shared group with friendly fire disabled (`groupFriendlyFireEnabled = false`, per-group
+   `deny`/`off`, FTB Teams party/server team, or vanilla scoreboard team with `friendlyFire=false`).
+5. Active `respawnProtectionSeconds` or `arenaEntryGraceSeconds`, or a damage type listed in
+   `blockedDamageTypes`.
 
-**How does `/combattoggle set <player> peace true` behave when someone is tagged?**
-On **1.20.1**, `bypass=true` clears the player's combat tag atomically alongside setting Peace so the next hit, respawn, or login does not force them right back into Combat (assuming `allowAdminBypassCooldown = true` for any cooldown). On **1.19.2**, `bypass=true` skips both the cooldown gate (if `allowAdminBypassCooldown = true`) and the tag guard (if `allowAdminBypassTag = true`).
+**Why didn't a shield-blocked hit start a combat tag?**
+Check `tagOnAttemptedHit` (`[enforcement]` on 1.20.1/1.21.1, default `false`; `[cheese]` on 1.19.2,
+default `true`). When `true`, authorized attacks that survive upstream claim/region checks tag even
+if absorbed by a shield.
+
+**Are my wolves, horses, and modded summons protected?**
+Yes, when `protectPeacePlayersPets = true` (default) and `protectOfflineOwnersPets = true`
+(default). Tamed `OwnableEntity` pets, tamed horses (including the 2.1.0 Forge 1.19.2
+`AbstractHorse` fix), ridden mounts, Ars Nouveau summons, Iron's Spells 'n Spellbooks summons, and
+Villager Recruits companions are all protected — and `suppressPetPvpTargeting = true` stops pets
+from retaliating against protected players while leaving PvE untouched.
+
+---
+
+## Combat logging & escape restrictions
+
+**Why can't I run `/home`, `/tp`, throw ender pearls, or use portals while tagged?**
+The server has tagged escape restrictions enabled (`taggedBlockedCommands`,
+`taggedBlockEnderTeleport`, `taggedBlockPortals`, `taggedBlockElytra`, `taggedBlockRiptide`) under
+`[lifecycle]` (1.20.1/1.21.1) or `[cheese]` (1.19.2). On 1.19.2, command/pearl/portal blocking is
+enabled by default; on 1.20.1/1.21.1 it is opt-in.
+
+**I logged out while tagged and saw a zombie with my name (or lost my items)!**
+The server set `combatLogAction` to `KILL` or `KEEP_BODY`. Under `KEEP_BODY`, a no-AI stand-in
+zombie holds your inventory for the remaining tag duration (only killable by players, skipped if
+`keepInventory = true`). If nobody killed it before it expired or you reconnected, your items are
+merged safely back into your inventory on login.
 
 ---
 
 ## HUD & nameplates
 
 **Why isn't my nameplate changing colour or showing `⚔` / `☕`?**
-1. Check `useScoreboardTeams = true` in `combattoggle-server.toml`.
-2. On **1.20.1**, if you belong to another mod's scoreboard team (FTB Teams, factions, minigames), the default `teamConflictPolicy = PRESERVE_EXISTING` leaves that team untouched and skips Combat Toggle's nameplate.
-3. On **1.20.1**, if a manual or external team named `ct_combat` / `ct_peace` already existed before Combat Toggle created it, Combat Toggle disables nameplate teams until you rename them in config and run `/combattoggle resync`.
-4. Ensure `combatEmoji` / `peaceEmoji` use BMP Unicode characters (`U+0000`–`U+FFFF`) only — modern supplementary emoji render as garbled boxes/tofu in Minecraft's font.
+1. Check `useScoreboardTeams = true`.
+2. Under the default `teamConflictPolicy = PRESERVE_EXISTING` (on all three platforms in 2.1.0), if
+   you already belong to a vanilla `/team` or another mod's scoreboard team, Combat Toggle leaves
+   that team intact and skips applying its nameplate.
+3. If a non-Combat-Toggle team already uses `combatTeamName` / `peaceTeamName`, Combat Toggle
+   refuses to overwrite it — rename the team names in config and run `/combattoggle reload` or
+   `/combattoggle resync`.
+4. Ensure `combatEmoji` / `peaceEmoji` use BMP Unicode characters (`U+0000`–`U+FFFF`, max 8 chars).
 
-**I moved my HUD badge off-screen in the config.**
-- On **1.20.1**, `CombatHudOverlay` automatically clamps both the badge and timer text inside the screen bounds, so it cannot leave the screen.
-- On **1.19.2**, open **Mods → Combat Toggle → Config** and click **Reset position** (or drag the preview back into view).
-
----
-
-## 1.19.2 regions & anti-cheese
-
-**Why can't I use `/home`, `/tp`, ender pearls, or Nether portals?**
-On **1.19.2**, while you have an active combat tag, `[cheese]` escape restrictions block configured commands (`taggedBlockedCommands`), ender pearls/chorus fruit (`taggedBlockEnderTeleport`), and dimension portals (`taggedBlockPortals`) until the tag expires.
-
-**I logged out while tagged on 1.19.2 and lost my items or saw a zombie with my name!**
-The server has `combatLogAction` set to `KILL` (kills on combat-log) or `KEEP_BODY` (spawns a lootable stand-in zombie for the remaining tag duration). If no one killed your stand-in body before it expired or before you logged back in, your items are returned automatically on login.
+**My HUD badge shows COMBAT even though I'm in Peace mode!**
+In `2.1.0`, the HUD truthfully shows your **effective** mode. Look beneath the badge: you are
+inside a `FORCE_COMBAT` arena or a `GROUP_CONTROLLED` Combat group, and your `Saved: Peace`
+preference is shown right below it and preserved automatically when you leave.
 
 ---
 
-## Existing worlds & upgrading
+## Upgrading & world migration
 
-**What happens when upgrading from Combat Toggle 1.x / 1.2.x to 2.0.0?**
-Player capability data migrates automatically from schema v1 to v2: modes and running combat tags are preserved, and legacy `0`-tick timestamps migrate to the explicit "never" sentinel (fixing the old phantom cooldown on young worlds). Note that network protocols bumped (`v4` on 1.20.1; `v2` on 1.19.2), so update server and modded clients together.
+**What changes when upgrading from 2.0.0 to 2.1.0?**
+All `2.0.0` config keys, platform defaults, regions, and saved player modes carry forward
+automatically (`schema v2 → v3`). Network protocols bumped (`4 → 5` on 1.20.1; `2 → 3` on 1.19.2)
+and vanilla clients are now supported on **all three platforms**; `2.0.0` modded clients need to
+update to `2.1.0`.
+
+**Can I upgrade an existing Forge 1.20.1 world to NeoForge 1.21.1?**
+Back up your world before upgrading Minecraft versions. NeoForge 1.21.1 stores player state in
+`neoforge:attachments/combattoggle:combat_toggle_data` instead of Forge's
+`ForgeCaps/combattoggle:state`; `/combattoggle offline` includes a legacy `ForgeCaps` read fallback
+for inspecting upgraded offline playerdata files.
 
 ---
 
@@ -90,9 +166,10 @@ Player capability data migrates automatically from schema v1 to v2: modes and ru
 
 When opening an issue at [github.com/otectus/combat-toggle/issues](https://github.com/otectus/combat-toggle/issues), please include:
 
-1. **Versions:** Minecraft version (`1.20.1` or `1.19.2`), Forge version, and Combat Toggle version.
-2. **Diagnostic dump:**
-   - **1.20.1:** Output of `/combattoggle debug <player>`.
-   - **1.19.2:** Output of `/combattoggle get <player>` and `/combattoggle list`.
+1. **Versions:** Minecraft version (`1.19.2`, `1.20.1`, or `1.21.1`), loader & version
+   (Forge / NeoForge), Java version (`17` or `21`), and Combat Toggle version (`2.1.0`).
+2. **Diagnostics:**
+   - **Forge 1.20.1 / NeoForge 1.21.1:** Output of `/combattoggle debug <player>` and `/combattoggle region here`.
+   - **Forge 1.19.2:** Output of `/combattoggle debug`, `/combattoggle debug <attacker> <victim>`, and `/combattoggle get <player>`.
 3. **Config files:** `<world>/serverconfig/combattoggle-server.toml` (and `config/combattoggle-client.toml` for HUD issues).
 4. **Logs & reproduction:** `logs/latest.log` / `logs/debug.log` and minimal steps to reproduce.

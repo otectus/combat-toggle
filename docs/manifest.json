@@ -5,10 +5,12 @@
   "publish_to_site": true,
   "versions": [
     "1.19.2",
-    "1.20.1"
+    "1.20.1",
+    "1.21.1"
   ],
   "loaders": [
-    "Forge"
+    "Forge",
+    "NeoForge"
   ],
   "guides": [
     {
@@ -18,7 +20,7 @@
       "nav_title": "Getting Started",
       "section": "players",
       "order": 1,
-      "summary": "Install Combat Toggle on 1.20.1 or 1.19.2 Forge, learn the V keybind and chat controls, and follow a first 10 minutes walkthrough."
+      "summary": "Install Combat Toggle 2.1.0 on Forge 1.19.2, Forge 1.20.1, or NeoForge 1.21.1 (optional on clients), learn /ct and the V keybind, and follow a first 10 minutes walkthrough."
     },
     {
       "file": "PVP_AND_TAGGING.md",
@@ -27,7 +29,7 @@
       "nav_title": "PvP, Tags & Cooldowns",
       "section": "players",
       "order": 2,
-      "summary": "Understand Peace vs. Combat rules, attacker attribution, combat tags, cooldown scopes, and 1.19.2 anti-cheese and PvP regions."
+      "summary": "Authoritative PvP precedence, PvP regions and arenas, groups and friendly fire, pet/mount and indirect-damage protection, combat logging, tags, and cooldowns."
     },
     {
       "file": "HUD_AND_NAMEPLATES.md",
@@ -36,7 +38,7 @@
       "nav_title": "HUD & Nameplates",
       "section": "players",
       "order": 3,
-      "summary": "Customize HUD badges, compact and text-only modes, timers, scoreboard team nameplates, audio cues, and 1.19.2 vanilla feedback."
+      "summary": "Truthful effective-mode HUD badges, arena/group/lock cues, timers, scoreboard team nameplates with foreign-team preservation, audio cues, and vanilla-client feedback."
     },
     {
       "file": "COMMANDS.md",
@@ -45,7 +47,7 @@
       "nav_title": "Commands",
       "section": "pack-makers",
       "order": 4,
-      "summary": "Complete player and admin command reference for 1.20.1 and 1.19.2 Forge, covering /combattoggle, /ct, bypass, regions, and offline edits."
+      "summary": "Complete 2.1.0 player and admin command reference across Forge 1.19.2, Forge 1.20.1, and NeoForge 1.21.1, covering /ct, permissions, bypass, regions, groups, debug, and offline edits."
     },
     {
       "file": "CONFIGURATION.md",
@@ -54,7 +56,7 @@
       "nav_title": "Configuration",
       "section": "pack-makers",
       "order": 5,
-      "summary": "File locations, live reload behaviour, defaultconfigs usage, and complete tables for all 1.20.1 and 1.19.2 server and client options."
+      "summary": "File locations, atomic live reloads, defaultconfigs presets, and complete server and client config tables for Forge 1.20.1, NeoForge 1.21.1, and Forge 1.19.2."
     },
     {
       "file": "COMPATIBILITY.md",
@@ -63,7 +65,7 @@
       "nav_title": "Compatibility & Ports",
       "section": "pack-makers",
       "order": 6,
-      "summary": "Side requirements, network protocol handshakes, scoreboard team conflicts, FakePlayers, modded damage, and permissions integration."
+      "summary": "Optional client support, network protocols, NeoForge 1.21.1 vs Forge 1.20.1/1.19.2 differences, FTB Teams, Iron's Spells, Recruits, scoreboard teams, FakePlayers, and permissions."
     },
     {
       "file": "PACK_AUTHORS.md",
@@ -72,7 +74,7 @@
       "nav_title": "Pack Authors & API",
       "section": "pack-makers",
       "order": 7,
-      "summary": "Resource pack texture and string overrides, defaultconfigs TOML presets, CombatToggleAPI and Forge events, and world migration notes."
+      "summary": "Resource pack textures and 6-locale overrides, defaultconfigs TOML recipes, CombatToggleAPI and event surface, schema v3 upgrades, and safe world migration."
     },
     {
       "file": "FAQ.md",
@@ -81,7 +83,7 @@
       "nav_title": "FAQ & Troubleshooting",
       "section": "players",
       "order": 8,
-      "summary": "Practical troubleshooting for toggling, cooldowns, PvP protection, HUD display, 1.19.2 regions and anti-cheese, and reporting bugs."
+      "summary": "Troubleshooting toggling, admin-only policies, arenas, friendly fire, pet protection, combat logging, HUD display, NeoForge world upgrades, and bug reporting."
     }
   ]
 }
